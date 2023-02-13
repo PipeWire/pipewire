@@ -540,7 +540,6 @@ static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, 
 				 const struct spa_pod *filter)
 {
 	struct filter *impl = object;
-	pw_log_info("enum params %d", id);
 	return enum_params(impl, &impl->param_list, seq, id, start, num, filter);
 }
 
@@ -1487,14 +1486,6 @@ static inline void copy_position(struct filter *impl)
 	}
 }
 
-static void call_process(struct filter *impl)
-{
-	pw_log_trace_fp("%p: call process", impl);
-	if (impl->rt_callbacks.funcs)
-		spa_callbacks_call_fast(&impl->rt_callbacks, struct pw_filter_events,
-				process, 0, impl->this.node->rt.position);
-}
-
 static int
 do_call_drained(struct spa_loop *loop,
                  bool async, uint32_t seq, const void *data, size_t size, void *user_data)
@@ -1556,8 +1547,7 @@ static int impl_node_process(void *object)
 	spa_list_for_each(s, &impl->stream_list, link) {
 		struct spa_io_buffers *io = s->io;
 
-		if (SPA_UNLIKELY(io == NULL ||
-		    io->buffer_id >= s->n_buffers))
+		if (SPA_UNLIKELY(io == NULL))
 			continue;
 
 		/* always for run convert, do process input and prepare the
@@ -1566,27 +1556,29 @@ static int impl_node_process(void *object)
 			spa_node_process(s->convert);
 
 		if (s->direction == SPA_DIRECTION_INPUT) {
-			if (SPA_UNLIKELY(io->status != SPA_STATUS_HAVE_DATA))
-				continue;
-
-			/* push new buffer */
-			b = &s->buffers[io->buffer_id];
-			pw_log_trace_fp("%p: dequeue buffer %d", impl, b->id);
-			push_queue(s, &s->dequeued, b);
-			drained = false;
+			if (SPA_LIKELY(io->status == SPA_STATUS_HAVE_DATA &&
+						io->buffer_id < s->n_buffers)) {
+				/* push new buffer */
+				b = &s->buffers[io->buffer_id];
+				pw_log_trace_fp("%p: dequeue buffer %d", impl, b->id);
+				push_queue(s, &s->dequeued, b);
+				drained = false;
+			}
 		} else {
-			if (SPA_UNLIKELY(io->status == SPA_STATUS_HAVE_DATA))
-				continue;
-
-			/* recycle old buffer */
-			b = &s->buffers[io->buffer_id];
-			pw_log_trace_fp("%p: recycle buffer %d", impl, b->id);
-			push_queue(s, &s->dequeued, b);
-			update_requested(impl, s);
+			if (SPA_LIKELY(io->status != SPA_STATUS_HAVE_DATA &&
+						io->buffer_id < s->n_buffers)) {
+				/* recycle old buffer */
+				b = &s->buffers[io->buffer_id];
+				pw_log_trace_fp("%p: recycle buffer %d", impl, b->id);
+				push_queue(s, &s->dequeued, b);
+			}
+			update_requested(s->filter, s);
 		}
 	}
 
-	call_process(impl);
+	if (SPA_LIKELY(impl->rt_callbacks.funcs))
+		spa_callbacks_call_fast(&impl->rt_callbacks, struct pw_filter_events,
+				process, 0, impl->this.node->rt.position);
 
 	/** recycle/push queued buffers */
 	spa_list_for_each(s, &impl->stream_list, link) {

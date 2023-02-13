@@ -3,6 +3,7 @@ examples = [
   'audio-src',
   'audio-src-ring',
   'audio-src-ring2',
+  'audio-src-filter',
   'audio-dsp-src',
   'audio-dsp-filter',
   'audio-dsp-sink',

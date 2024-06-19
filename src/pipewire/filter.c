@@ -10,14 +10,20 @@
 
 #include <spa/buffer/alloc.h>
 #include <spa/param/props.h>
+#include <spa/param/audio/format.h>
+#include <spa/param/audio/format-utils.h>
+#include <spa/param/video/format.h>
+#include <spa/param/video/format-utils.h>
 #include <spa/node/io.h>
 #include <spa/node/utils.h>
+#include <spa/utils/names.h>
 #include <spa/utils/cleanup.h>
 #include <spa/utils/ringbuffer.h>
 #include <spa/utils/string.h>
 #include <spa/pod/filter.h>
 #include <spa/pod/dynamic.h>
 #include <spa/debug/types.h>
+#include <spa/support/cpu.h>
 
 #include "pipewire/pipewire.h"
 #include "pipewire/filter.h"
@@ -29,6 +35,8 @@ PW_LOG_TOPIC_EXTERN(log_filter);
 #define MAX_BUFFERS	64u
 
 #define MASK_BUFFERS	(MAX_BUFFERS-1)
+
+#define DEFAULT_ALIGN   16
 
 static bool mlock_warned = false;
 
@@ -44,6 +52,8 @@ struct buffer {
 struct queue {
 	uint32_t ids[MAX_BUFFERS];
 	struct spa_ringbuffer ring;
+	uint64_t incount;
+	uint64_t outcount;
 };
 
 struct data {
@@ -63,9 +73,19 @@ struct port {
 	struct spa_list link;
 
 	struct filter *filter;
+	struct stream *stream;
 
-	enum spa_direction direction;
 	uint32_t id;
+	uint32_t convert_id;
+};
+
+struct stream {
+	struct spa_list link;
+
+	struct filter *filter;
+
+	uint32_t id;
+	enum spa_direction direction;
 	uint32_t flags;
 	struct pw_port *port;
 
@@ -85,14 +105,31 @@ struct port {
 	struct spa_param_info params[N_PORT_PARAMS];
 
 	struct spa_io_buffers *io;
+	struct spa_io_rate_match *io_rate_match;
 
 	struct buffer buffers[MAX_BUFFERS];
 	uint32_t n_buffers;
+	struct spa_buffer **alloc_buffers;
+	uint32_t n_alloc_buffers;
 
 	struct queue dequeued;
 	struct queue queued;
 
 	struct spa_latency_info latency[2];
+
+	struct spa_list port_list;
+	uint32_t n_ports;
+
+	uint64_t convert_flags;
+	struct spa_handle *hnd_convert;
+	struct spa_node *convert;
+	struct spa_hook convert_listener;
+	struct spa_io_buffers conv_buffers;
+	struct spa_io_rate_match conv_rate_match;
+
+	struct spa_audio_info default_format;
+
+	unsigned have_format:1;
 
 	/* from here is what the caller gets as user_data */
 	uint8_t user_data[0];
@@ -108,6 +145,7 @@ struct filter {
 	struct pw_loop *data_loop;
 
 	uint32_t quantum_limit;
+	uint32_t max_align;
 
 	enum pw_filter_flags flags;
 
@@ -115,7 +153,10 @@ struct filter {
 	struct spa_hook_list hooks;
 	struct spa_callbacks callbacks;
 
-	struct spa_list port_list;
+	struct spa_list stream_list;
+	uint32_t n_streams;
+
+	struct pw_map streams[2];
 	struct pw_map ports[2];
 
 	uint64_t change_mask_all;
@@ -132,9 +173,11 @@ struct filter {
 	struct spa_process_latency_info process_latency;
 
 	struct data data;
+        uintptr_t seq;
 	struct pw_time time;
 	uint64_t base_pos;
 	uint32_t clock_id;
+	uint32_t quantum;
 
 	struct spa_callbacks rt_callbacks;
 
@@ -145,6 +188,7 @@ struct filter {
 	unsigned int allow_mlock:1;
 	unsigned int warn_mlock:1;
 	unsigned int trigger:1;
+	unsigned int started:1;
 	int in_emit_param_changed;
 	int pending_drain;
 };
@@ -167,7 +211,7 @@ static int get_param_index(uint32_t id)
 	}
 }
 
-static int get_port_param_index(uint32_t id)
+static int get_stream_param_index(uint32_t id)
 {
 	switch (id) {
 	case SPA_PARAM_EnumFormat:
@@ -215,7 +259,7 @@ static void fix_datatype(struct spa_pod *param)
 	}
 }
 
-static int add_param(struct filter *impl, struct port *port,
+static int add_param(struct filter *impl, struct stream *stream,
 		uint32_t id, uint32_t flags, const struct spa_pod *param)
 {
 	struct param *p;
@@ -235,7 +279,7 @@ static int add_param(struct filter *impl, struct port *port,
 	if (p == NULL)
 		return -errno;
 
-	if (id == SPA_PARAM_ProcessLatency && port == NULL)
+	if (id == SPA_PARAM_ProcessLatency && stream == NULL)
 		spa_process_latency_parse(param, &impl->process_latency);
 
 	p->id = id;
@@ -244,22 +288,24 @@ static int add_param(struct filter *impl, struct port *port,
 	memcpy(p->param, param, SPA_POD_SIZE(param));
 	SPA_POD_OBJECT_ID(p->param) = id;
 
-	if (id == SPA_PARAM_Buffers && port != NULL &&
-	    SPA_FLAG_IS_SET(port->flags, PW_FILTER_PORT_FLAG_MAP_BUFFERS) &&
-	    port->direction == SPA_DIRECTION_INPUT)
+	if (id == SPA_PARAM_Buffers && stream != NULL &&
+	    SPA_FLAG_IS_SET(stream->flags, PW_FILTER_PORT_FLAG_MAP_BUFFERS) &&
+	    stream->direction == SPA_DIRECTION_INPUT)
 		fix_datatype(p->param);
 
-	pw_log_debug("%p: port %p param id %d (%s)", impl, p, id,
+	pw_log_debug("%p: stream %p param %p id %d (%s)", impl, stream, p, id,
 			spa_debug_type_find_name(spa_type_param, id));
 
-	if (port) {
-		idx = get_port_param_index(id);
-		spa_list_append(&port->param_list, &p->link);
+	if (stream != NULL) {
+		idx = get_stream_param_index(id);
+		spa_list_append(&stream->param_list, &p->link);
 		if (idx != -1) {
-			port->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
-			port->params[idx].flags |= SPA_PARAM_INFO_READ;
-			port->params[idx].user++;
+			stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
+			stream->params[idx].flags |= SPA_PARAM_INFO_READ;
+			stream->params[idx].user++;
 		}
+		if (id == SPA_PARAM_EnumFormat)
+			add_param(impl, NULL, id, flags, param);
 	} else {
 		idx = get_param_index(id);
 		spa_list_append(&impl->param_list, &p->link);
@@ -272,15 +318,17 @@ static int add_param(struct filter *impl, struct port *port,
 	return 0;
 }
 
-static void clear_params(struct filter *impl, struct port *port, uint32_t id)
+static void clear_params(struct filter *impl, struct stream *stream, uint32_t id)
 {
 	struct param *p, *t;
 	struct spa_list *param_list;
 	bool found = false;
 	int i, idx;
 
-	if (port)
-		param_list = &port->param_list;
+	pw_log_info("%p", stream);
+
+	if (stream)
+		param_list = &stream->param_list;
 	else
 		param_list = &impl->param_list;
 
@@ -294,11 +342,11 @@ static void clear_params(struct filter *impl, struct port *port, uint32_t id)
 	}
 	if (found) {
 		if (id == SPA_ID_INVALID) {
-			if (port) {
-				port->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
+			if (stream) {
+				stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
 				for (i = 0; i < N_PORT_PARAMS; i++) {
-					port->params[i].flags &= ~SPA_PARAM_INFO_READ;
-					port->params[i].user++;
+					stream->params[i].flags &= ~SPA_PARAM_INFO_READ;
+					stream->params[i].user++;
 				}
 			} else {
 				impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
@@ -308,11 +356,11 @@ static void clear_params(struct filter *impl, struct port *port, uint32_t id)
 				}
 			}
 		} else {
-			if (port) {
-				if ((idx = get_port_param_index(id)) != -1) {
-					port->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
-					port->params[idx].flags &= ~SPA_PARAM_INFO_READ;
-					port->params[idx].user++;
+			if (stream) {
+				if ((idx = get_stream_param_index(id)) != -1) {
+					stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
+					stream->params[idx].flags &= ~SPA_PARAM_INFO_READ;
+					stream->params[idx].user++;
 				}
 			} else {
 				if ((idx = get_param_index(id)) != -1) {
@@ -325,8 +373,7 @@ static void clear_params(struct filter *impl, struct port *port, uint32_t id)
 	}
 }
 
-static struct port *alloc_port(struct filter *filter,
-		enum spa_direction direction, uint32_t user_data_size)
+static struct port *alloc_port(struct filter *filter, struct stream *stream, uint32_t id)
 {
 	struct port *p;
 
@@ -334,16 +381,10 @@ static struct port *alloc_port(struct filter *filter,
 	if (p == NULL)
 		return NULL;
 	p->filter = filter;
-	p->direction = direction;
-	p->latency[SPA_DIRECTION_INPUT] = SPA_LATENCY_INFO(SPA_DIRECTION_INPUT);
-	p->latency[SPA_DIRECTION_OUTPUT] = SPA_LATENCY_INFO(SPA_DIRECTION_OUTPUT);
-
-	spa_list_init(&p->param_list);
-	spa_ringbuffer_init(&p->dequeued.ring);
-	spa_ringbuffer_init(&p->queued.ring);
-	p->id = pw_map_insert_new(&filter->ports[direction], p);
-	spa_list_append(&filter->port_list, &p->link);
-
+	p->stream = stream;
+	spa_list_append(&stream->port_list, &p->link);
+	p->id = pw_map_insert_new(&filter->ports[stream->direction], p);
+	p->convert_id = id;
 	return p;
 }
 
@@ -354,12 +395,32 @@ static inline struct port *get_port(struct filter *filter, enum spa_direction di
 	return pw_map_lookup(&filter->ports[direction], port_id);
 }
 
-static inline int push_queue(struct port *port, struct queue *queue, struct buffer *buffer)
+static inline struct port *get_convert_port(struct filter *filter, struct stream *s, uint32_t id)
+{
+	struct port *p;
+	spa_list_for_each(p, &s->port_list, link)
+		if (p->convert_id == id)
+			return p;
+	return NULL;
+}
+
+static inline void free_port(struct filter *filter, struct port *port)
+{
+	struct stream *s = port->stream;
+	spa_list_remove(&port->link);
+	spa_node_emit_port_info(&filter->hooks, s->direction, port->id, NULL);
+	pw_map_remove(&filter->ports[s->direction], port->id);
+	free(port);
+}
+
+static inline int push_queue(struct stream *stream, struct queue *queue, struct buffer *buffer)
 {
 	uint32_t index;
 
-	if (buffer->id >= port->n_buffers)
+	if (buffer->id >= stream->n_buffers)
 		return -EINVAL;
+
+	queue->incount += buffer->this.size;
 
 	spa_ringbuffer_get_write_index(&queue->ring, &index);
 	queue->ids[index & MASK_BUFFERS] = buffer->id;
@@ -368,7 +429,7 @@ static inline int push_queue(struct port *port, struct queue *queue, struct buff
 	return 0;
 }
 
-static inline struct buffer *pop_queue(struct port *port, struct queue *queue)
+static inline struct buffer *pop_queue(struct stream *stream, struct queue *queue)
 {
 	uint32_t index, id;
 	struct buffer *buffer;
@@ -381,14 +442,16 @@ static inline struct buffer *pop_queue(struct port *port, struct queue *queue)
 	id = queue->ids[index & MASK_BUFFERS];
 	spa_ringbuffer_read_update(&queue->ring, index + 1);
 
-	buffer = &port->buffers[id];
+	buffer = &stream->buffers[id];
+	queue->outcount += buffer->this.size;
 
 	return buffer;
 }
 
-static inline void clear_queue(struct port *port, struct queue *queue)
+static inline void clear_queue(struct stream *stream, struct queue *queue)
 {
 	spa_ringbuffer_init(&queue->ring);
+	queue->incount = queue->outcount;
 }
 
 static bool filter_set_state(struct pw_filter *filter, enum pw_filter_state state,
@@ -415,6 +478,17 @@ static bool filter_set_state(struct pw_filter *filter, enum pw_filter_state stat
 		pw_filter_emit_state_changed(filter, old, state, error);
 	}
 	return changed;
+}
+
+static struct spa_pod *find_param(struct filter *d, struct spa_list *param_list,
+		uint32_t id, uint32_t start)
+{
+	struct param *p;
+	spa_list_for_each(p, param_list, link) {
+		if (p->param != NULL && p->id == id)
+			return p->param;
+	}
+	return NULL;
 }
 
 static int enum_params(struct filter *d, struct spa_list *param_list, int seq,
@@ -466,33 +540,337 @@ static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, 
 				 const struct spa_pod *filter)
 {
 	struct filter *impl = object;
+	pw_log_info("enum params %d", id);
 	return enum_params(impl, &impl->param_list, seq, id, start, num, filter);
 }
 
-static inline void emit_param_changed(struct filter *impl, void *port,
-		uint32_t id, const struct spa_pod *param)
+static struct stream *find_stream(struct filter *impl, uint32_t id)
 {
-	struct pw_filter *filter = &impl->this;
-	if (impl->in_emit_param_changed++ == 0)
-		pw_filter_emit_param_changed(filter, port, id, param);
-	impl->in_emit_param_changed--;
+	struct stream *s;
+	spa_list_for_each(s, &impl->stream_list, link)
+		if (s->id == id)
+			return s;
+	return NULL;
 }
 
 static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struct spa_pod *param)
 {
 	struct filter *impl = object;
-	emit_param_changed(impl, NULL, id, param);
-	return 0;
+	struct pw_filter *filter = &impl->this;
+	struct stream *stream = NULL;
+	int res = 0;
+
+	switch (id) {
+	case SPA_PARAM_Props:
+	case SPA_PARAM_PortConfig:
+		stream = find_stream(impl, 0);
+		break;
+	}
+
+	if (stream != NULL && stream->convert) {
+		res = spa_node_set_param(stream->convert, id, flags, param);
+		if (res < 0)
+			return res;
+	}
+	if (id == SPA_PARAM_Props)
+		pw_filter_emit_param_changed(filter, NULL, id, param);
+
+	return res;
 }
 
 static int impl_set_io(void *object, uint32_t id, void *data, size_t size)
 {
 	struct filter *impl = object;
+	struct stream *s;
 
 	pw_log_debug("%p: io %d %p/%zd", impl, id, data, size);
 
+	s = find_stream(impl, 0);
+	if (s != NULL && s->convert != NULL)
+		spa_node_set_io(s->convert, id, data, size);
+
 	pw_filter_emit_io_changed(&impl->this, NULL, id, data, size);
 
+	return 0;
+}
+
+static int debug_params(struct filter *impl, struct spa_node *node,
+                enum spa_direction direction, uint32_t port_id, uint32_t id, struct spa_pod *filter,
+		const char *debug, int err)
+{
+	struct spa_pod_builder b = { 0 };
+	uint8_t buffer[4096];
+	uint32_t state;
+	struct spa_pod *param;
+	int res, count = 0;
+
+	pw_log_error("params %s: %d:%d (%s) %s",
+			spa_debug_type_find_name(spa_type_param, id),
+			direction, port_id, debug, err ? spa_strerror(err) : "no matching params");
+	if (err == -EBUSY)
+		return 0;
+
+	if (filter) {
+		pw_log_error("with this filter:");
+		pw_log_pod(SPA_LOG_LEVEL_DEBUG, filter);
+	} else {
+		pw_log_error("there was no filter");
+	}
+
+	state = 0;
+	while (true) {
+		spa_pod_builder_init(&b, buffer, sizeof(buffer));
+		res = spa_node_port_enum_params_sync(node,
+					direction, port_id,
+					id, &state,
+					NULL, &param, &b);
+		if (res != 1) {
+			if (res < 0)
+				pw_log_error("  error: %s", spa_strerror(res));
+			break;
+		}
+		pw_log_error("unmatched %s %d:", debug, count);
+		pw_log_pod(SPA_LOG_LEVEL_DEBUG, param);
+		count++;
+	}
+	if (count == 0)
+		pw_log_error("could not get any %s", debug);
+
+	return 0;
+}
+
+static int stream_use_buffers(struct filter *impl, struct stream *stream,
+		uint32_t flags, struct spa_buffer **buffers, uint32_t n_buffers);
+static int stream_set_param(struct filter *impl, struct stream *stream,
+			       uint32_t id, uint32_t flags,
+			       const struct spa_pod *param);
+
+static int negotiate_buffers(struct filter *impl, struct stream *s)
+{
+	uint8_t buffer[4096];
+	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+	uint32_t state;
+	struct spa_pod *param;
+	int res;
+	bool follower_alloc, conv_alloc;
+	uint32_t i, size, buffers, blocks, align, flags, stride = 0;
+	uint32_t *aligns;
+	struct spa_data *datas;
+	uint32_t follower_flags, conv_flags;
+
+	pw_log_debug("%p: n_buffers:%d", impl, s->n_buffers);
+
+	if (s->convert == NULL)
+		return 0;
+
+	if (s->n_buffers > 0)
+		return 0;
+
+	param = find_param(impl, &s->param_list, SPA_PARAM_Buffers, 0);
+
+	state = 0;
+	if ((res = spa_node_port_enum_params_sync(s->convert,
+				SPA_DIRECTION_REVERSE(s->direction), 0,
+				SPA_PARAM_Buffers, &state,
+				param, &param, &b)) != 1) {
+		debug_params(impl, s->convert,
+				SPA_DIRECTION_REVERSE(s->direction), 0,
+				SPA_PARAM_Buffers, param, "convert buffers", res);
+		return -ENOTSUP;
+	}
+	if (param == NULL)
+		return -ENOTSUP;
+
+	spa_pod_fixate(param);
+
+	follower_flags = s->info.flags;
+	conv_flags = s->convert_flags;
+
+	follower_alloc = SPA_FLAG_IS_SET(follower_flags, SPA_PORT_FLAG_CAN_ALLOC_BUFFERS);
+	conv_alloc = SPA_FLAG_IS_SET(conv_flags, SPA_PORT_FLAG_CAN_ALLOC_BUFFERS);
+
+	flags = 0;
+	if (conv_alloc || follower_alloc) {
+		flags |= SPA_BUFFER_ALLOC_FLAG_NO_DATA;
+		if (conv_alloc)
+			follower_alloc = false;
+	}
+
+	align = DEFAULT_ALIGN;
+
+	if ((res = spa_pod_parse_object(param,
+			SPA_TYPE_OBJECT_ParamBuffers, NULL,
+			SPA_PARAM_BUFFERS_buffers, SPA_POD_Int(&buffers),
+			SPA_PARAM_BUFFERS_blocks,  SPA_POD_Int(&blocks),
+			SPA_PARAM_BUFFERS_size,    SPA_POD_Int(&size),
+			SPA_PARAM_BUFFERS_stride,  SPA_POD_Int(&stride),
+			SPA_PARAM_BUFFERS_align,   SPA_POD_OPT_Int(&align))) < 0)
+		return res;
+
+	pw_log_debug("%p: buffers:%d, blocks:%d, size:%d, stride:%d align:%d %d:%d",
+			s, buffers, blocks, size, stride, align, follower_alloc, conv_alloc);
+
+	align = SPA_MAX(align, impl->max_align);
+
+	datas = alloca(sizeof(struct spa_data) * blocks);
+	memset(datas, 0, sizeof(struct spa_data) * blocks);
+	aligns = alloca(sizeof(uint32_t) * blocks);
+	for (i = 0; i < blocks; i++) {
+		datas[i].type = SPA_DATA_MemPtr;
+		datas[i].flags = SPA_DATA_FLAG_READWRITE | SPA_DATA_FLAG_DYNAMIC;
+		datas[i].maxsize = size;
+		aligns[i] = align;
+	}
+
+	free(s->alloc_buffers);
+	s->alloc_buffers = spa_buffer_alloc_array(buffers, flags, 0, NULL, blocks, datas, aligns);
+	if (s->alloc_buffers == NULL)
+		return -errno;
+	s->n_alloc_buffers = buffers;
+
+	if ((res = spa_node_port_use_buffers(s->convert,
+		       SPA_DIRECTION_REVERSE(s->direction), 0,
+		       conv_alloc ? SPA_NODE_BUFFERS_FLAG_ALLOC : 0,
+		       s->alloc_buffers, s->n_alloc_buffers)) < 0)
+		return res;
+
+	if ((res = stream_use_buffers(impl, s,
+		       follower_alloc ? SPA_NODE_BUFFERS_FLAG_ALLOC : 0,
+		       s->alloc_buffers, s->n_alloc_buffers)) < 0)
+		return res;
+
+	return 0;
+}
+
+static int configure_format(struct filter *impl, struct stream *s, uint32_t flags, const struct spa_pod *format)
+{
+	int res;
+
+	if (format == NULL && !s->have_format)
+		return 0;
+
+	pw_log_info("%p: configure format:", s);
+	if (format)
+		pw_log_format(SPA_LOG_LEVEL_INFO, format);
+
+	if ((res = stream_set_param(impl, s, SPA_PARAM_Format, flags, format)) < 0)
+			return res;
+
+	if (res > 0) {
+		/* format was changed to nearest compatible format */
+		format = find_param(impl, &s->param_list, SPA_PARAM_Format, 0);
+		if (format == NULL)
+			return -EIO;
+	}
+
+	if ((res = spa_node_port_set_param(s->convert,
+				   SPA_DIRECTION_REVERSE(s->direction), 0,
+				   SPA_PARAM_Format, flags,
+				   format)) < 0)
+			return res;
+
+	s->have_format = format != NULL;
+	if (format == NULL) {
+		s->n_buffers = 0;
+	} else {
+		res = negotiate_buffers(impl, s);
+	}
+
+	return res;
+}
+
+static struct spa_pod *merge_objects(struct spa_pod_builder *b, uint32_t id,
+			struct spa_pod_object *o1, struct spa_pod_object *o2)
+{
+	const struct spa_pod_prop *p1, *p2;
+	struct spa_pod_frame f;
+	struct spa_pod_builder_state state;
+	int res = 0;
+
+	if (o2 == NULL || SPA_POD_TYPE(o1) != SPA_POD_TYPE(o2))
+		return (struct spa_pod*)o1;
+
+	spa_pod_builder_push_object(b, &f, o1->body.type, o1->body.id);
+	p2 = NULL;
+	SPA_POD_OBJECT_FOREACH(o1, p1) {
+		p2 = spa_pod_object_find_prop(o2, p2, p1->key);
+		if (p2 != NULL) {
+			spa_pod_builder_get_state(b, &state);
+			res = spa_pod_filter_prop(b, p1, p2);
+			if (res < 0)
+		                spa_pod_builder_reset(b, &state);
+		}
+		if (p2 == NULL || res < 0)
+			spa_pod_builder_raw_padded(b, p1, SPA_POD_PROP_SIZE(p1));
+	}
+	p1 = NULL;
+	SPA_POD_OBJECT_FOREACH(o2, p2) {
+		p1 = spa_pod_object_find_prop(o1, p1, p2->key);
+		if (p1 != NULL)
+			continue;
+		spa_pod_builder_raw_padded(b, p2, SPA_POD_PROP_SIZE(p2));
+	}
+	return spa_pod_builder_pop(b, &f);
+}
+
+static int negotiate_format(struct filter *impl, struct stream *s)
+{
+	uint32_t state;
+	struct spa_pod *format, *def;
+	uint8_t buffer[4096];
+	struct spa_pod_builder b = { 0 };
+	int res;
+
+	pw_log_debug("%p: have_format:%d", impl, s->have_format);
+
+	if (s->have_format)
+		return 0;
+
+	if (s->convert == NULL)
+		return 0;
+
+	spa_pod_builder_init(&b, buffer, sizeof(buffer));
+
+	format = find_param(impl, &s->param_list, SPA_PARAM_EnumFormat, 0);
+
+	state = 0;
+	if ((res = spa_node_port_enum_params_sync(s->convert,
+				SPA_DIRECTION_REVERSE(s->direction), 0,
+				SPA_PARAM_EnumFormat, &state,
+				format, &format, &b)) != 1) {
+		debug_params(impl, s->convert,
+				SPA_DIRECTION_REVERSE(s->direction), 0,
+				SPA_PARAM_EnumFormat, format, "convert format", res);
+		res = -ENOTSUP;
+		goto done;
+	}
+	if (format == NULL) {
+		res = -ENOTSUP;
+		goto done;
+	}
+
+	def = spa_format_audio_build(&b, SPA_PARAM_Format, &s->default_format);
+
+	format = merge_objects(&b, SPA_PARAM_Format,
+			(struct spa_pod_object*)format,
+			(struct spa_pod_object*)def);
+
+	spa_pod_fixate(format);
+
+	res = configure_format(impl, s, SPA_NODE_PARAM_FLAG_NEAREST, format);
+
+done:
+	return res;
+}
+
+static int setup_filter(struct filter *impl)
+{
+	struct stream *s;
+	int res;
+	spa_list_for_each(s, &impl->stream_list, link) {
+		if ((res = negotiate_format(impl, s)) < 0)
+			return res;
+	}
 	return 0;
 }
 
@@ -501,9 +879,40 @@ static int impl_send_command(void *object, const struct spa_command *command)
 	struct filter *impl = object;
 	struct pw_filter *filter = &impl->this;
 	uint32_t id = SPA_NODE_COMMAND_ID(command);
+	struct stream *s;
+	int res;
 
 	pw_log_debug("%p: command %s", impl,
 			spa_debug_type_find_name(spa_type_node_command_id, id));
+
+	switch (id) {
+	case SPA_NODE_COMMAND_Start:
+		if (impl->started)
+			return 0;
+		if ((res = setup_filter(impl)) < 0)
+			return res;
+		impl->started = true;
+		break;
+	case SPA_NODE_COMMAND_Suspend:
+		impl->started = false;
+		break;
+	case SPA_NODE_COMMAND_Pause:
+		impl->started = false;
+		break;
+	case SPA_NODE_COMMAND_Flush:
+		break;
+	default:
+		break;
+	}
+	spa_list_for_each(s, &impl->stream_list, link) {
+		if (s->convert != NULL &&
+		    (res = spa_node_send_command(s->convert, command)) < 0) {
+			pw_log_error("%p: can't send command %d: %s",
+					impl, SPA_NODE_COMMAND_ID(command),
+					spa_strerror(res));
+			return res;
+		}
+	}
 
 	switch (id) {
 	case SPA_NODE_COMMAND_Suspend:
@@ -524,6 +933,7 @@ static int impl_send_command(void *object, const struct spa_command *command)
 		break;
 	}
 	pw_filter_emit_command(filter, command);
+
 	return 0;
 }
 
@@ -533,6 +943,7 @@ static void emit_node_info(struct filter *d, bool full)
 	uint64_t old = full ? d->info.change_mask : 0;
 	if (full)
 		d->info.change_mask = d->change_mask_all;
+	pw_log_debug("%p: %d change 0x%"PRIx64" old %"PRIx64, d, full, d->info.change_mask, old);
 	if (d->info.change_mask != 0) {
 		if (d->info.change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
 			for (i = 0; i < d->info.n_params; i++) {
@@ -547,24 +958,30 @@ static void emit_node_info(struct filter *d, bool full)
 	d->info.change_mask = old;
 }
 
-static void emit_port_info(struct filter *d, struct port *p, bool full)
+static void emit_stream_info(struct filter *d, struct stream *s, bool full)
 {
-	uint32_t i;
-	uint64_t old = full ? p->info.change_mask : 0;
+	uint64_t old = full ? s->info.change_mask : 0;
+	struct port *p;
 	if (full)
-		p->info.change_mask = p->change_mask_all;
-	if (p->info.change_mask != 0) {
-		if (p->info.change_mask & SPA_PORT_CHANGE_MASK_PARAMS) {
-			for (i = 0; i < p->info.n_params; i++) {
-				if (p->params[i].user > 0) {
-					p->params[i].flags ^= SPA_PARAM_INFO_SERIAL;
-					p->params[i].user = 0;
+		s->info.change_mask = s->change_mask_all;
+
+	pw_log_debug("%p: full:%d change 0x%"PRIx64" old %"PRIx64, s, full, s->info.change_mask, old);
+
+	if (s->info.change_mask != 0) {
+		if (s->info.change_mask & SPA_PORT_CHANGE_MASK_PARAMS) {
+			uint32_t i;
+			for (i = 0; i < s->info.n_params; i++) {
+				if (s->params[i].user > 0) {
+					s->params[i].flags ^= SPA_PARAM_INFO_SERIAL;
+					s->params[i].user = 0;
 				}
 			}
 		}
-		spa_node_emit_port_info(&d->hooks, p->direction, p->id, &p->info);
+		if (s->convert == NULL)
+			spa_list_for_each(p, &s->port_list, link)
+				spa_node_emit_port_info(&d->hooks, s->direction, p->id, &s->info);
 	}
-	p->info.change_mask = old;
+	s->info.change_mask = old;
 }
 
 static int impl_add_listener(void *object,
@@ -574,14 +991,14 @@ static int impl_add_listener(void *object,
 {
 	struct filter *d = object;
 	struct spa_hook_list save;
-	struct port *p;
+	struct stream *s;
 
 	spa_hook_list_isolate(&d->hooks, &save, listener, events, data);
 
 	emit_node_info(d, true);
 
-	spa_list_for_each(p, &d->port_list, link)
-		emit_port_info(d, p, true);
+	spa_list_for_each(s, &d->stream_list, link)
+		emit_stream_info(d, s, true);
 
 	spa_hook_list_join(&d->hooks, &save);
 
@@ -598,11 +1015,34 @@ static int impl_set_callbacks(void *object,
 	return 0;
 }
 
+static int stream_set_io(struct filter *impl, struct stream *stream,
+			    uint32_t id, void *data, size_t size)
+{
+	switch (id) {
+	case SPA_IO_Buffers:
+		if (data && size >= sizeof(struct spa_io_buffers))
+			stream->io = data;
+		else
+			stream->io = NULL;
+		break;
+	case SPA_IO_RateMatch:
+		if (data && size >= sizeof(struct spa_io_rate_match))
+			stream->io_rate_match = data;
+		else
+			stream->io_rate_match = NULL;
+		break;
+	}
+	pw_filter_emit_io_changed(&impl->this, stream->user_data, id, data, size);
+	return 0;
+}
+
 static int impl_port_set_io(void *object, enum spa_direction direction, uint32_t port_id,
 			    uint32_t id, void *data, size_t size)
 {
 	struct filter *impl = object;
 	struct port *port;
+	struct stream *stream;
+	int res;
 
 	pw_log_debug("%p: id:%d (%s) %p %zd", impl, id,
 			spa_debug_type_find_name(spa_type_io, id), data, size);
@@ -610,18 +1050,15 @@ static int impl_port_set_io(void *object, enum spa_direction direction, uint32_t
 	if ((port = get_port(impl, direction, port_id)) == NULL)
 		return -EINVAL;
 
-	switch (id) {
-	case SPA_IO_Buffers:
-		if (data && size >= sizeof(struct spa_io_buffers))
-			port->io = data;
-		else
-			port->io = NULL;
-		break;
+	stream = port->stream;
+
+	if (stream->convert) {
+		res = spa_node_port_set_io(stream->convert, direction, port->convert_id,
+				id, data, size);
+	} else {
+		res = stream_set_io(impl, stream, id, data, size);
 	}
-
-	pw_filter_emit_io_changed(&impl->this, port->user_data, id, data, size);
-
-	return 0;
+	return res;
 }
 
 static int impl_port_enum_params(void *object, int seq,
@@ -631,14 +1068,24 @@ static int impl_port_enum_params(void *object, int seq,
 {
 	struct filter *d = object;
 	struct port *port;
+	struct stream *stream;
+	int res;
 
 	if ((port = get_port(d, direction, port_id)) == NULL)
 		return -EINVAL;
 
-	return enum_params(d, &port->param_list, seq, id, start, num, filter);
+	stream = port->stream;
+
+	if (stream->convert) {
+		res = spa_node_port_enum_params(stream->convert, seq, direction,
+				port->convert_id, id, start, num, filter);
+	} else {
+		res = enum_params(d, &stream->param_list, seq, id, start, num, filter);
+	}
+	return res;
 }
 
-static int update_params(struct filter *impl, struct port *port, uint32_t id,
+static int update_params(struct filter *impl, struct stream *stream, uint32_t id,
 		const struct spa_pod **params, uint32_t n_params)
 {
 	uint32_t i;
@@ -646,25 +1093,25 @@ static int update_params(struct filter *impl, struct port *port, uint32_t id,
 	bool update_latency = false;
 
 	if (id != SPA_ID_INVALID) {
-		clear_params(impl, port, id);
+		clear_params(impl, stream, id);
 	} else {
 		for (i = 0; i < n_params; i++) {
 			if (params[i] == NULL || !spa_pod_is_object(params[i]))
 				continue;
-			clear_params(impl, port, SPA_POD_OBJECT_ID(params[i]));
+			clear_params(impl, stream, SPA_POD_OBJECT_ID(params[i]));
 		}
 	}
 	for (i = 0; i < n_params; i++) {
 		if (params[i] == NULL)
 			continue;
 
-		if (port != NULL &&
+		if (stream != NULL &&
 		    spa_pod_is_object(params[i]) &&
 		    SPA_POD_OBJECT_ID(params[i]) == SPA_PARAM_Latency) {
 			struct spa_latency_info info;
 			if (spa_latency_parse(params[i], &info) >= 0) {
-				port->latency[info.direction] = info;
-				pw_log_debug("port %p: set %s latency %f-%f %d-%d %"PRIu64"-%"PRIu64, port,
+				stream->latency[info.direction] = info;
+				pw_log_debug("stream %p: set %s latency %f-%f %d-%d %"PRIu64"-%"PRIu64, stream,
 					info.direction == SPA_DIRECTION_INPUT ? "input" : "output",
 					info.min_quantum, info.max_quantum,
 					info.min_rate, info.max_rate,
@@ -673,18 +1120,18 @@ static int update_params(struct filter *impl, struct port *port, uint32_t id,
 			}
 			continue;
 		}
-		if ((res = add_param(impl, port, id, 0, params[i])) < 0)
+		if ((res = add_param(impl, stream, id, 0, params[i])) < 0)
 			break;
 	}
-	if (port != NULL && update_latency) {
+	if (stream != NULL && update_latency) {
 		uint8_t buffer[4096];
 		struct spa_pod_builder b;
 
 		spa_pod_builder_init(&b, buffer, sizeof(buffer));
-		add_param(impl, port, SPA_PARAM_Latency, 0,
-				spa_latency_build(&b, SPA_PARAM_Latency, &port->latency[0]));
-		add_param(impl, port, SPA_PARAM_Latency, 0,
-				spa_latency_build(&b, SPA_PARAM_Latency, &port->latency[1]));
+		add_param(impl, stream, SPA_PARAM_Latency, 0,
+				spa_latency_build(&b, SPA_PARAM_Latency, &stream->latency[0]));
+		add_param(impl, stream, SPA_PARAM_Latency, 0,
+				spa_latency_build(&b, SPA_PARAM_Latency, &stream->latency[1]));
 	}
 	return res;
 }
@@ -736,18 +1183,18 @@ static int unmap_data(struct filter *impl, struct spa_data *data)
 	return 0;
 }
 
-static void clear_buffers(struct port *port)
+static void clear_buffers(struct stream *stream)
 {
 	uint32_t i, j;
-	struct filter *impl = port->filter;
+	struct filter *impl = stream->filter;
 
-	pw_log_debug("%p: clear buffers %d", impl, port->n_buffers);
+	pw_log_debug("%p: clear buffers %d", impl, stream->n_buffers);
 
-	for (i = 0; i < port->n_buffers; i++) {
-		struct buffer *b = &port->buffers[i];
+	for (i = 0; i < stream->n_buffers; i++) {
+		struct buffer *b = &stream->buffers[i];
 
 		if (SPA_FLAG_IS_SET(b->flags, BUFFER_FLAG_ADDED))
-			pw_filter_emit_remove_buffer(&impl->this, port->user_data, &b->this);
+			pw_filter_emit_remove_buffer(&impl->this, stream->user_data, &b->this);
 
 		if (SPA_FLAG_IS_SET(b->flags, BUFFER_FLAG_MAPPED)) {
 			for (j = 0; j < b->this.buffer->n_datas; j++) {
@@ -760,45 +1207,45 @@ static void clear_buffers(struct port *port)
 			}
 		}
 	}
-	port->n_buffers = 0;
-	clear_queue(port, &port->dequeued);
-	clear_queue(port, &port->queued);
+	stream->n_buffers = 0;
+	clear_queue(stream, &stream->dequeued);
+	clear_queue(stream, &stream->queued);
 }
 
-
-static int default_latency(struct filter *impl, struct port *port, enum spa_direction direction)
+static int default_latency(struct filter *impl, struct stream *stream, enum spa_direction direction)
 {
 	struct pw_filter *filter = &impl->this;
 	struct spa_latency_info info;
-	struct port *p;
+	struct stream *s;
 
 	spa_latency_info_combine_start(&info, direction);
-	spa_list_for_each(p, &impl->port_list, link) {
-		if (p->direction == direction)
+	spa_list_for_each(s, &impl->stream_list, link) {
+		if (s->direction == direction)
 			continue;
-		spa_latency_info_combine(&info, &p->latency[direction]);
+		spa_latency_info_combine(&info, &s->latency[direction]);
 	}
 	spa_latency_info_combine_finish(&info);
 
 	spa_process_latency_info_add(&impl->process_latency, &info);
 
-	spa_list_for_each(p, &impl->port_list, link) {
+	spa_list_for_each(s, &impl->stream_list, link) {
 		uint8_t buffer[4096];
 		struct spa_pod_builder b;
 		const struct spa_pod *params[1];
 
-		if (p->direction != direction)
+		if (s->direction != direction)
 			continue;
 
 		spa_pod_builder_init(&b, buffer, sizeof(buffer));
 		params[0] = spa_latency_build(&b, SPA_PARAM_Latency, &info);
-		pw_filter_update_params(filter, p->user_data, params, 1);
+		pw_filter_update_params(filter, s->user_data, params, 1);
 	}
 	return 0;
 }
 
-static int handle_latency(struct filter *impl, struct port *port, const struct spa_pod *param)
+static int handle_latency(struct filter *impl, struct stream *stream, const struct spa_pod *param)
 {
+	struct pw_filter *filter = &impl->this;
 	struct spa_latency_info info;
 	int res;
 
@@ -808,22 +1255,58 @@ static int handle_latency(struct filter *impl, struct port *port, const struct s
 	if ((res = spa_latency_parse(param, &info)) < 0)
 		return res;
 
-	pw_log_info("port %p: set %s latency %f-%f %d-%d %"PRIu64"-%"PRIu64, port,
+	pw_log_info("stream %p: set %s latency %f-%f %d-%d %"PRIu64"-%"PRIu64, stream,
 			info.direction == SPA_DIRECTION_INPUT ? "input" : "output",
 			info.min_quantum, info.max_quantum,
 			info.min_rate, info.max_rate,
 			info.min_ns, info.max_ns);
 
-	if (info.direction == port->direction)
+	if (info.direction == stream->direction)
 		return 0;
 
 	if (SPA_FLAG_IS_SET(impl->flags, PW_FILTER_FLAG_CUSTOM_LATENCY)) {
-		emit_param_changed(impl, port->user_data,
+		pw_filter_emit_param_changed(filter, stream->user_data,
 				SPA_PARAM_Latency, param);
 	} else {
-		default_latency(impl, port, info.direction);
+		default_latency(impl, stream, info.direction);
 	}
 	return 0;
+}
+
+static int stream_set_param(struct filter *impl, struct stream *stream,
+			       uint32_t id, uint32_t flags,
+			       const struct spa_pod *param)
+{
+	struct pw_filter *filter = &impl->this;
+	const struct spa_pod *params[1];
+	uint32_t n_params = 0;
+	bool emit = true;
+	int res;
+
+	params[0] = param;
+	n_params = param ? 1 : 0;
+
+	if ((res = update_params(impl, stream, id, params, n_params)) < 0)
+		return res;
+
+	switch (id) {
+	case SPA_PARAM_Format:
+		clear_buffers(stream);
+		break;
+	case SPA_PARAM_Latency:
+		handle_latency(impl, stream, param);
+		emit = false;
+		break;
+	}
+
+	if (emit)
+		pw_filter_emit_param_changed(filter, stream->user_data, id, param);
+
+	if (filter->state == PW_FILTER_STATE_ERROR)
+		return filter->error_res;
+
+	emit_stream_info(impl, stream, false);
+	return res;
 }
 
 static int impl_port_set_param(void *object,
@@ -832,12 +1315,9 @@ static int impl_port_set_param(void *object,
 			       const struct spa_pod *param)
 {
 	struct filter *impl = object;
-	struct pw_filter *filter = &impl->this;
 	struct port *port;
+	struct stream *stream;
 	int res;
-	bool emit = true;
-	const struct spa_pod *params[1];
-	uint32_t n_params = 0;
 
 	pw_log_debug("%p: port:%d.%d id:%d (%s) param:%p disconnecting:%d", impl,
 			direction, port_id, id,
@@ -850,66 +1330,37 @@ static int impl_port_set_param(void *object,
 	if ((port = get_port(impl, direction, port_id)) == NULL)
 		return -EINVAL;
 
+	stream = port->stream;
+
 	if (param)
 		pw_log_pod(SPA_LOG_LEVEL_DEBUG, param);
 
-	params[0] = param;
-	n_params = param ? 1 : 0;
-
-	if ((res = update_params(impl, port, id, params, n_params)) < 0)
-		return res;
-
-	switch (id) {
-	case SPA_PARAM_Format:
-		clear_buffers(port);
-		break;
-	case SPA_PARAM_Latency:
-		handle_latency(impl, port, param);
-		emit = false;
-		break;
+	if (stream->convert) {
+		res = spa_node_port_set_param(stream->convert, direction, port->convert_id,
+				id, flags, param);
+	} else {
+		res = stream_set_param(impl, stream, id, flags, param);
 	}
-
-	if (emit)
-		emit_param_changed(impl, port->user_data, id, param);
-
-	if (filter->state == PW_FILTER_STATE_ERROR)
-		return filter->error_res;
-
-	emit_port_info(impl, port, false);
-
 	return res;
 }
 
-static int impl_port_use_buffers(void *object,
-		enum spa_direction direction, uint32_t port_id,
-		uint32_t flags,
-		struct spa_buffer **buffers, uint32_t n_buffers)
+static int stream_use_buffers(struct filter *impl, struct stream *stream,
+		uint32_t flags, struct spa_buffer **buffers, uint32_t n_buffers)
 {
-	struct filter *impl = object;
-	struct port *port;
 	struct pw_filter *filter = &impl->this;
 	uint32_t i, j, impl_flags;
 	int res, size = 0;
 
-	pw_log_debug("%p: port:%d.%d buffers:%u disconnecting:%d", impl,
-			direction, port_id, n_buffers, impl->disconnecting);
+	clear_buffers(stream);
 
-	if ((port = get_port(impl, direction, port_id)) == NULL)
-		return -EINVAL;
-
-	if (impl->disconnecting && n_buffers > 0)
-		return -EIO;
-
-	clear_buffers(port);
-
-	impl_flags = port->flags;
+	impl_flags = stream->flags;
 
 	if (n_buffers > MAX_BUFFERS)
 		return -ENOSPC;
 
 	for (i = 0; i < n_buffers; i++) {
 		int buf_size = 0;
-		struct buffer *b = &port->buffers[i];
+		struct buffer *b = &stream->buffers[i];
 
 		b->flags = 0;
 		b->id = i;
@@ -945,38 +1396,95 @@ static int impl_port_use_buffers(void *object,
 		pw_log_debug("%p: got buffer id:%d datas:%d mapped size %d", filter, i,
 				buffers[i]->n_datas, size);
 	}
-	port->n_buffers = n_buffers;
+	stream->n_buffers = n_buffers;
 
 	for (i = 0; i < n_buffers; i++) {
-		struct buffer *b = &port->buffers[i];
+		struct buffer *b = &stream->buffers[i];
 
 		b->this.buffer = buffers[i];
 
-		if (port->direction == SPA_DIRECTION_OUTPUT) {
+		if (stream->direction == SPA_DIRECTION_OUTPUT) {
 			pw_log_trace("%p: recycle buffer %d", filter, b->id);
-			push_queue(port, &port->dequeued, b);
+			push_queue(stream, &stream->dequeued, b);
 		}
 
 		SPA_FLAG_SET(b->flags, BUFFER_FLAG_ADDED);
-
-		pw_filter_emit_add_buffer(filter, port->user_data, &b->this);
+		pw_filter_emit_add_buffer(filter, stream->user_data, &b->this);
 	}
 	return 0;
+}
+
+static int impl_port_use_buffers(void *object,
+		enum spa_direction direction, uint32_t port_id,
+		uint32_t flags,
+		struct spa_buffer **buffers, uint32_t n_buffers)
+{
+	struct filter *impl = object;
+	struct stream *stream;
+	struct port *port;
+	int res;
+
+	pw_log_debug("%p: port:%d.%d buffers:%u disconnecting:%d", impl,
+			direction, port_id, n_buffers, impl->disconnecting);
+
+	if (impl->disconnecting && n_buffers > 0)
+		return -EIO;
+
+	if ((port = get_port(impl, direction, port_id)) == NULL)
+		return -EINVAL;
+
+	stream = port->stream;
+
+	if (stream->convert) {
+		res = spa_node_port_use_buffers(stream->convert, direction, port->convert_id,
+				flags, buffers, n_buffers);
+	} else {
+		res = stream_use_buffers(impl, stream, flags, buffers, n_buffers);
+	}
+	return res;
 }
 
 static int impl_port_reuse_buffer(void *object, uint32_t port_id, uint32_t buffer_id)
 {
 	struct filter *impl = object;
 	struct port *port;
+	struct stream *stream;
+	int res;
 
 	if ((port = get_port(impl, SPA_DIRECTION_OUTPUT, port_id)) == NULL)
 		return -EINVAL;
 	if (buffer_id >= port->n_buffers)
 		return -EINVAL;
 
+	stream = port->stream;
+
 	pw_log_trace("%p: recycle buffer %d", impl, buffer_id);
-	push_queue(port, &port->dequeued, &port->buffers[buffer_id]);
-	return 0;
+
+	if (stream->convert)
+		res = spa_node_port_reuse_buffer(stream->convert, port->convert_id, buffer_id);
+	else
+		res = push_queue(stream, &stream->dequeued, &stream->buffers[buffer_id]);
+
+	return res;
+}
+
+static inline void copy_position(struct filter *impl)
+{
+	struct spa_io_position *p = impl->this.node->rt.position;
+
+	if (SPA_UNLIKELY(p != NULL)) {
+        	SPA_SEQ_WRITE(impl->seq);
+		impl->time.now = p->clock.nsec;
+		impl->time.rate = p->clock.rate;
+		if (SPA_UNLIKELY(impl->clock_id != p->clock.id)) {
+			impl->base_pos = p->clock.position - impl->time.ticks;
+			impl->clock_id = p->clock.id;
+		}
+		impl->time.ticks = p->clock.position - impl->base_pos;
+		impl->time.delay = 0;
+		impl->quantum = p->clock.duration;
+        	SPA_SEQ_WRITE(impl->seq);
+	}
 }
 
 static void call_process(struct filter *impl)
@@ -1010,61 +1518,91 @@ static void call_drained(struct filter *impl)
 	}
 }
 
+static inline uint32_t update_requested(struct filter *impl, struct stream *s)
+{
+	uint32_t index, id, res = 0;
+	struct buffer *buffer;
+	struct spa_io_rate_match *r = s->io_rate_match;
+
+	if (spa_ringbuffer_get_read_index(&s->dequeued.ring, &index) < 1)
+		return 0;
+
+	id = s->dequeued.ids[index & MASK_BUFFERS];
+	buffer = &s->buffers[id];
+	if (r) {
+		buffer->this.requested = r->size;
+		res = r->size > 0 ? 1 : 0;
+	} else {
+		buffer->this.requested = impl->quantum;
+		res = 1;
+	}
+	pw_log_trace_fp("%p: %p update buffer:%u size:%"PRIu64, s, r, id, buffer->this.requested);
+	return res;
+}
+
 static int impl_node_process(void *object)
 {
 	struct filter *impl = object;
-	struct port *p;
+	struct stream *s;
 	struct buffer *b;
 	bool drained = true;
 	int res = 0;
 
 	pw_log_trace_fp("%p: do process %p", impl, impl->this.node->rt.position);
 
+	copy_position(impl);
+
 	/** first dequeue and recycle buffers */
-	spa_list_for_each(p, &impl->port_list, link) {
-		struct spa_io_buffers *io = p->io;
+	spa_list_for_each(s, &impl->stream_list, link) {
+		struct spa_io_buffers *io = s->io;
 
 		if (SPA_UNLIKELY(io == NULL ||
-		    io->buffer_id >= p->n_buffers))
+		    io->buffer_id >= s->n_buffers))
 			continue;
 
-		if (p->direction == SPA_DIRECTION_INPUT) {
+		/* always for run convert, do process input and prepare the
+		 * next requested size for output */
+		if (s->convert)
+			spa_node_process(s->convert);
+
+		if (s->direction == SPA_DIRECTION_INPUT) {
 			if (SPA_UNLIKELY(io->status != SPA_STATUS_HAVE_DATA))
 				continue;
 
 			/* push new buffer */
-			b = &p->buffers[io->buffer_id];
+			b = &s->buffers[io->buffer_id];
 			pw_log_trace_fp("%p: dequeue buffer %d", impl, b->id);
-			push_queue(p, &p->dequeued, b);
+			push_queue(s, &s->dequeued, b);
 			drained = false;
 		} else {
 			if (SPA_UNLIKELY(io->status == SPA_STATUS_HAVE_DATA))
 				continue;
 
 			/* recycle old buffer */
-			b = &p->buffers[io->buffer_id];
+			b = &s->buffers[io->buffer_id];
 			pw_log_trace_fp("%p: recycle buffer %d", impl, b->id);
-			push_queue(p, &p->dequeued, b);
+			push_queue(s, &s->dequeued, b);
+			update_requested(impl, s);
 		}
 	}
 
 	call_process(impl);
 
 	/** recycle/push queued buffers */
-	spa_list_for_each(p, &impl->port_list, link) {
-		struct spa_io_buffers *io = p->io;
+	spa_list_for_each(s, &impl->stream_list, link) {
+		struct spa_io_buffers *io = s->io;
 
 		if (SPA_UNLIKELY(io == NULL))
 			continue;
 
-		if (p->direction == SPA_DIRECTION_INPUT) {
+		if (s->direction == SPA_DIRECTION_INPUT) {
 			res |= SPA_STATUS_NEED_DATA;
 			if (SPA_UNLIKELY(io->status != SPA_STATUS_HAVE_DATA &&
 			    io->buffer_id != SPA_ID_INVALID))
 				continue;
 
 			/* pop buffer to recycle */
-			if ((b = pop_queue(p, &p->queued)) != NULL) {
+			if ((b = pop_queue(s, &s->queued)) != NULL) {
 				pw_log_trace_fp("%p: recycle buffer %d", impl, b->id);
 				io->buffer_id = b->id;
 			} else {
@@ -1077,7 +1615,7 @@ static int impl_node_process(void *object)
 				continue;
 			}
 
-			if ((b = pop_queue(p, &p->queued)) != NULL) {
+			if ((b = pop_queue(s, &s->queued)) != NULL) {
 				pw_log_trace_fp("%p: pop %d %p", impl, b->id, io);
 				io->buffer_id = b->id;
 				io->status = SPA_STATUS_HAVE_DATA;
@@ -1088,6 +1626,9 @@ static int impl_node_process(void *object)
 				io->status = SPA_STATUS_NEED_DATA;
 				res |= SPA_STATUS_NEED_DATA;
 			}
+			if (io->status == SPA_STATUS_HAVE_DATA &&
+			    s->convert != NULL )
+				spa_node_process(s->convert);
 		}
 	}
 	impl->drained = drained;
@@ -1112,6 +1653,41 @@ static const struct spa_node_methods impl_node = {
 	.port_reuse_buffer = impl_port_reuse_buffer,
 	.process = impl_node_process,
 };
+
+static struct stream *alloc_stream(struct filter *filter,
+		enum spa_direction direction, uint32_t user_data_size)
+{
+	struct stream *s;
+
+	s = calloc(1, sizeof(struct stream) + user_data_size);
+	s->filter = filter;
+	s->direction = direction;
+	s->latency[SPA_DIRECTION_INPUT] = SPA_LATENCY_INFO(SPA_DIRECTION_INPUT);
+	s->latency[SPA_DIRECTION_OUTPUT] = SPA_LATENCY_INFO(SPA_DIRECTION_OUTPUT);
+
+	spa_list_init(&s->port_list);
+	spa_list_init(&s->param_list);
+	spa_ringbuffer_init(&s->dequeued.ring);
+	spa_ringbuffer_init(&s->queued.ring);
+
+	spa_list_append(&filter->stream_list, &s->link);
+
+	return s;
+}
+
+static inline void free_stream(struct filter *filter, struct stream *stream)
+{
+	spa_list_remove(&stream->link);
+
+	if (stream->convert)
+		filter->n_streams--;
+
+	clear_buffers(stream);
+	clear_params(filter, stream, SPA_ID_INVALID);
+	pw_properties_free(stream->props);
+	free(stream);
+}
+
 
 static void proxy_removed(void *_data)
 {
@@ -1199,6 +1775,9 @@ filter_new(struct pw_context *context, const char *name,
 	struct filter *impl;
 	struct pw_filter *this;
 	const char *str;
+	const struct spa_support *support;
+	uint32_t n_support;
+	struct spa_cpu *cpu;
 	int res;
 
 	ensure_loop(context->main_loop, return NULL);
@@ -1215,6 +1794,11 @@ filter_new(struct pw_context *context, const char *name,
 	this = &impl->this;
 	pw_log_debug("%p: new", impl);
 
+	support = pw_context_get_support(context, &n_support);
+	cpu = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_CPU);
+	if (cpu != NULL)
+		impl->max_align = spa_cpu_get_max_align(cpu);
+
 	if (props == NULL) {
 		props = pw_properties_new(PW_KEY_MEDIA_NAME, name, NULL);
 	} else if (pw_properties_get(props, PW_KEY_MEDIA_NAME) == NULL) {
@@ -1226,6 +1810,24 @@ filter_new(struct pw_context *context, const char *name,
 	}
 	spa_hook_list_init(&impl->hooks);
 	this->properties = props;
+
+	impl->change_mask_all =
+		SPA_NODE_CHANGE_MASK_FLAGS |
+		SPA_NODE_CHANGE_MASK_PROPS |
+		SPA_NODE_CHANGE_MASK_PARAMS;
+	impl->info = SPA_NODE_INFO_INIT();
+	impl->info.max_input_ports = UINT32_MAX;
+	impl->info.max_output_ports = UINT32_MAX;
+	impl->info.flags = SPA_NODE_FLAG_RT;
+	impl->info.props = &this->properties->dict;
+	impl->params[NODE_PropInfo] = SPA_PARAM_INFO(SPA_PARAM_PropInfo, 0);
+	impl->params[NODE_Props] = SPA_PARAM_INFO(SPA_PARAM_Props, SPA_PARAM_INFO_WRITE);
+	impl->params[NODE_ProcessLatency] = SPA_PARAM_INFO(SPA_PARAM_ProcessLatency, 0);
+	impl->params[NODE_EnumFormat] = SPA_PARAM_INFO(SPA_PARAM_EnumFormat, 0);
+	impl->params[NODE_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
+	impl->info.params = impl->params;
+	impl->info.n_params = N_NODE_PARAMS;
+	impl->info.change_mask = impl->change_mask_all;
 
 	if ((str = pw_properties_get(props, PW_KEY_NODE_NAME)) == NULL) {
 		if (extra) {
@@ -1247,7 +1849,9 @@ filter_new(struct pw_context *context, const char *name,
 	this->node_id = SPA_ID_INVALID;
 
 	spa_list_init(&impl->param_list);
-	spa_list_init(&impl->port_list);
+	spa_list_init(&impl->stream_list);
+	pw_map_init(&impl->streams[SPA_DIRECTION_INPUT], 32, 32);
+	pw_map_init(&impl->streams[SPA_DIRECTION_OUTPUT], 32, 32);
 	pw_map_init(&impl->ports[SPA_DIRECTION_INPUT], 32, 32);
 	pw_map_init(&impl->ports[SPA_DIRECTION_OUTPUT], 32, 32);
 
@@ -1385,17 +1989,6 @@ static int filter_disconnect(struct filter *impl)
 	return 0;
 }
 
-static void free_port(struct filter *impl, struct port *port)
-{
-	spa_list_remove(&port->link);
-	spa_node_emit_port_info(&impl->hooks, port->direction, port->id, NULL);
-	pw_map_remove(&impl->ports[port->direction], port->id);
-	clear_buffers(port);
-	clear_params(impl, port, SPA_ID_INVALID);
-	pw_properties_free(port->props);
-	free(port);
-}
-
 static void filter_free(struct pw_filter *filter)
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
@@ -1422,7 +2015,7 @@ SPA_EXPORT
 void pw_filter_destroy(struct pw_filter *filter)
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
-	struct port *p;
+	struct stream *s;
 
 	ensure_loop(impl->main_loop, return);
 
@@ -1433,8 +2026,8 @@ void pw_filter_destroy(struct pw_filter *filter)
 	if (!impl->disconnecting)
 		filter_disconnect(impl);
 
-	spa_list_consume(p, &impl->port_list, link)
-		free_port(impl, p);
+	spa_list_consume(s, &impl->stream_list, link)
+		pw_filter_remove_port(s->user_data);
 
 	if (filter->core) {
 		spa_hook_remove(&filter->core_listener);
@@ -1512,10 +2105,10 @@ const char *pw_filter_get_name(struct pw_filter *filter)
 SPA_EXPORT
 const struct pw_properties *pw_filter_get_properties(struct pw_filter *filter, void *port_data)
 {
-	struct port *port = SPA_CONTAINER_OF(port_data, struct port, user_data);
+	struct stream *stream = SPA_CONTAINER_OF(port_data, struct stream, user_data);
 
 	if (port_data) {
-		return port->props;
+		return stream->props;
 	} else {
 		return filter->properties;
 	}
@@ -1526,17 +2119,17 @@ SPA_EXPORT
 int pw_filter_update_properties(struct pw_filter *filter, void *port_data, const struct spa_dict *dict)
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
-	struct port *port = SPA_CONTAINER_OF(port_data, struct port, user_data);
+	struct stream *stream = SPA_CONTAINER_OF(port_data, struct stream, user_data);
 	int changed = 0;
 
 	ensure_loop(impl->main_loop, return -EIO);
 
 	if (port_data) {
-		changed = pw_properties_update(port->props, dict);
-		port->info.props = &port->props->dict;
+		changed = pw_properties_update(stream->props, dict);
+		stream->info.props = &stream->props->dict;
 		if (changed > 0) {
-			port->info.change_mask |= SPA_PORT_CHANGE_MASK_PROPS;
-			emit_port_info(impl, port, false);
+			stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PROPS;
+			emit_stream_info(impl, stream, false);
 		}
 	} else {
 		struct match match;
@@ -1598,28 +2191,9 @@ pw_filter_connect(struct pw_filter *filter,
 			SPA_VERSION_NODE,
 			&impl_node, impl);
 
-	impl->change_mask_all =
-		SPA_NODE_CHANGE_MASK_FLAGS |
-		SPA_NODE_CHANGE_MASK_PROPS |
-		SPA_NODE_CHANGE_MASK_PARAMS;
-
-	impl->info = SPA_NODE_INFO_INIT();
-	impl->info.max_input_ports = UINT32_MAX;
-	impl->info.max_output_ports = UINT32_MAX;
-	impl->info.flags = SPA_NODE_FLAG_RT;
 	if (SPA_FLAG_IS_SET(flags, PW_FILTER_FLAG_ASYNC))
 		impl->info.flags |= SPA_NODE_FLAG_ASYNC;
-	impl->info.props = &filter->properties->dict;
-	impl->params[NODE_PropInfo] = SPA_PARAM_INFO(SPA_PARAM_PropInfo, 0);
-	impl->params[NODE_Props] = SPA_PARAM_INFO(SPA_PARAM_Props, SPA_PARAM_INFO_WRITE);
-	impl->params[NODE_ProcessLatency] = SPA_PARAM_INFO(SPA_PARAM_ProcessLatency, 0);
-	impl->params[NODE_EnumFormat] = SPA_PARAM_INFO(SPA_PARAM_EnumFormat, 0);
-	impl->params[NODE_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
-	impl->info.params = impl->params;
-	impl->info.n_params = N_NODE_PARAMS;
-	impl->info.change_mask = impl->change_mask_all;
 
-	clear_params(impl, NULL, SPA_ID_INVALID);
 	for (i = 0; i < n_params; i++)
 		add_param(impl, NULL, SPA_ID_INVALID, 0, params[i]);
 
@@ -1735,26 +2309,63 @@ int pw_filter_disconnect(struct pw_filter *filter)
 	return filter_disconnect(impl);
 }
 
-static void add_port_params(struct filter *impl, struct port *port)
+static int link_io(struct filter *impl, struct stream *s)
+{
+	int res;
+
+	spa_zero(s->conv_rate_match);
+        s->conv_rate_match.rate = 1.0;
+
+	if ((res = stream_set_io(impl, s, SPA_IO_RateMatch,
+                        &s->conv_rate_match, sizeof(s->conv_rate_match))) < 0) {
+                pw_log_debug("%p: set RateMatch on stream disabled %d %s", s,
+                        res, spa_strerror(res));
+        }
+        else if ((res = spa_node_port_set_io(s->convert,
+                        SPA_DIRECTION_REVERSE(s->direction), 0,
+                        SPA_IO_RateMatch,
+                        &s->conv_rate_match, sizeof(s->conv_rate_match))) < 0) {
+                pw_log_warn("%p: set RateMatch on convert failed %d %s", s,
+                        res, spa_strerror(res));
+        }
+
+	s->conv_buffers = SPA_IO_BUFFERS_INIT;
+
+	if ((res = stream_set_io(impl, s, SPA_IO_Buffers,
+                        &s->conv_buffers, sizeof(s->conv_buffers))) < 0) {
+                pw_log_debug("%p: set Buffers on stream disabled %d %s", s,
+                        res, spa_strerror(res));
+        }
+        else if ((res = spa_node_port_set_io(s->convert,
+                        SPA_DIRECTION_REVERSE(s->direction), 0,
+                        SPA_IO_Buffers,
+                        &s->conv_buffers, sizeof(s->conv_buffers))) < 0) {
+                pw_log_warn("%p: set Buffers on convert failed %d %s", s,
+                        res, spa_strerror(res));
+	}
+	return 0;
+}
+
+static void add_stream_params(struct filter *impl, struct stream *stream)
 {
 	uint8_t buffer[4096];
 	struct spa_pod_builder b;
 
 	spa_pod_builder_init(&b, buffer, sizeof(buffer));
-	add_param(impl, port, SPA_PARAM_IO, PARAM_FLAG_LOCKED,
+	add_param(impl, stream, SPA_PARAM_IO, PARAM_FLAG_LOCKED,
 		spa_pod_builder_add_object(&b,
 			SPA_TYPE_OBJECT_ParamIO, SPA_PARAM_IO,
 			SPA_PARAM_IO_id,   SPA_POD_Id(SPA_IO_Buffers),
 			SPA_PARAM_IO_size, SPA_POD_Int(sizeof(struct spa_io_buffers))));
 }
 
-static void add_audio_dsp_port_params(struct filter *impl, struct port *port)
+static void add_audio_dsp_stream_params(struct filter *impl, struct stream *stream)
 {
 	uint8_t buffer[4096];
 	struct spa_pod_builder b;
 
 	spa_pod_builder_init(&b, buffer, sizeof(buffer));
-	add_param(impl, port, SPA_PARAM_EnumFormat, PARAM_FLAG_LOCKED,
+	add_param(impl, stream, SPA_PARAM_EnumFormat, PARAM_FLAG_LOCKED,
 		spa_pod_builder_add_object(&b,
 			SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
 			SPA_FORMAT_mediaType,      SPA_POD_Id(SPA_MEDIA_TYPE_audio),
@@ -1762,7 +2373,7 @@ static void add_audio_dsp_port_params(struct filter *impl, struct port *port)
 			SPA_FORMAT_AUDIO_format,   SPA_POD_Id(SPA_AUDIO_FORMAT_DSP_F32)));
 
 	spa_pod_builder_init(&b, buffer, sizeof(buffer));
-	add_param(impl, port, SPA_PARAM_Buffers, 0,
+	add_param(impl, stream, SPA_PARAM_Buffers, 0,
 		spa_pod_builder_add_object(&b,
 			SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
 			SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(1, 1, MAX_BUFFERS),
@@ -1775,13 +2386,13 @@ static void add_audio_dsp_port_params(struct filter *impl, struct port *port)
 			SPA_PARAM_BUFFERS_stride,  SPA_POD_Int(4)));
 }
 
-static void add_video_dsp_port_params(struct filter *impl, struct port *port)
+static void add_video_dsp_stream_params(struct filter *impl, struct stream *stream)
 {
 	uint8_t buffer[4096];
 	struct spa_pod_builder b;
 
 	spa_pod_builder_init(&b, buffer, sizeof(buffer));
-	add_param(impl, port, SPA_PARAM_EnumFormat, PARAM_FLAG_LOCKED,
+	add_param(impl, stream, SPA_PARAM_EnumFormat, PARAM_FLAG_LOCKED,
 		spa_pod_builder_add_object(&b,
 			SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
 			SPA_FORMAT_mediaType,      SPA_POD_Id(SPA_MEDIA_TYPE_video),
@@ -1789,7 +2400,7 @@ static void add_video_dsp_port_params(struct filter *impl, struct port *port)
 			SPA_FORMAT_VIDEO_format,   SPA_POD_Id(SPA_VIDEO_FORMAT_DSP_F32)));
 }
 
-static void add_control_dsp_port_params(struct filter *impl, struct port *port, uint32_t types)
+static void add_control_dsp_stream_params(struct filter *impl, struct stream *stream, uint32_t types)
 {
 	uint8_t buffer[4096];
 	struct spa_pod_builder b;
@@ -1809,9 +2420,52 @@ static void add_control_dsp_port_params(struct filter *impl, struct port *port, 
 			0);
 	}
 #endif
-	add_param(impl, port, SPA_PARAM_EnumFormat, PARAM_FLAG_LOCKED,
+	add_param(impl, stream, SPA_PARAM_EnumFormat, PARAM_FLAG_LOCKED,
 			spa_pod_builder_pop(&b, &f[0]));
 }
+
+static void convert_event(void *data, const struct spa_node_info *info)
+{
+	struct stream *s = data;
+
+	s->convert_flags = info->flags;
+	if (info->props)
+		pw_properties_update(s->props, info->props);
+}
+
+static void convert_port_event(void *data, enum spa_direction direction, uint32_t port,
+                const struct spa_port_info *info)
+{
+	struct stream *s = data;
+	struct filter *impl = s->filter;
+	struct port *p;
+
+	p = get_convert_port(impl, s, port);
+
+	if (info) {
+		if (p == NULL)
+			p = alloc_port(impl, s, port);
+		if (p != NULL)
+			spa_node_emit_port_info(&impl->hooks, s->direction, p->id, info);
+	} else {
+		if (p != NULL)
+			free_port(impl, p);
+	}
+}
+
+static void convert_result(void *data, int seq, int res, uint32_t type, const void *result)
+{
+	struct stream *s = data;
+	struct filter *impl = s->filter;
+        spa_node_emit_result(&impl->hooks, seq, res, type, result);
+}
+
+static const struct spa_node_events convert_events = {
+	.version = SPA_VERSION_NODE_EVENTS,
+	.info = convert_event,
+	.port_info = convert_port_event,
+	.result = convert_result,
+};
 
 SPA_EXPORT
 void *pw_filter_add_port(struct pw_filter *filter,
@@ -1822,7 +2476,7 @@ void *pw_filter_add_port(struct pw_filter *filter,
 		const struct spa_pod **params, uint32_t n_params)
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
-	struct port *p;
+	struct stream *s;
 	const char *str;
 
 	ensure_loop(impl->main_loop, return NULL);
@@ -1832,64 +2486,101 @@ void *pw_filter_add_port(struct pw_filter *filter,
 	if (props == NULL)
 		return NULL;
 
-	if ((p = alloc_port(impl, direction, port_data_size)) == NULL)
+	if ((s = alloc_stream(impl, direction, port_data_size)) == NULL)
 		goto error_cleanup;
 
 	if (pw_properties_get(props, PW_KEY_PORT_GROUP) == NULL)
-		pw_properties_setf(props, PW_KEY_PORT_GROUP, "stream.%u", p->id);
+		pw_properties_setf(props, PW_KEY_PORT_GROUP, "stream.%u", s->id);
 
-	p->props = props;
-	p->flags = flags;
+	s->props = props;
+	s->flags = flags;
 
-	p->change_mask_all = SPA_PORT_CHANGE_MASK_FLAGS |
+	s->change_mask_all = SPA_PORT_CHANGE_MASK_FLAGS |
 		SPA_PORT_CHANGE_MASK_PROPS;
-	p->info = SPA_PORT_INFO_INIT();
-	p->info.flags = 0;
+	s->info = SPA_PORT_INFO_INIT();
+	s->info.flags = 0;
 	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_ALLOC_BUFFERS))
-		p->info.flags |= SPA_PORT_FLAG_CAN_ALLOC_BUFFERS;
-	p->info.props = &p->props->dict;
-	p->change_mask_all |= SPA_PORT_CHANGE_MASK_PARAMS;
-	p->params[PORT_EnumFormat] = SPA_PARAM_INFO(SPA_PARAM_EnumFormat, 0);
-	p->params[PORT_Meta] = SPA_PARAM_INFO(SPA_PARAM_Meta, 0);
-	p->params[PORT_IO] = SPA_PARAM_INFO(SPA_PARAM_IO, 0);
-	p->params[PORT_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
-	p->params[PORT_Buffers] = SPA_PARAM_INFO(SPA_PARAM_Buffers, 0);
-	p->params[PORT_Latency] = SPA_PARAM_INFO(SPA_PARAM_Latency, SPA_PARAM_INFO_WRITE);
-	p->params[PORT_Tag] = SPA_PARAM_INFO(SPA_PARAM_Tag, SPA_PARAM_INFO_WRITE);
-	p->info.params = p->params;
-	p->info.n_params = N_PORT_PARAMS;
+		s->info.flags |= SPA_PORT_FLAG_CAN_ALLOC_BUFFERS;
+	s->info.props = &s->props->dict;
+	s->change_mask_all |= SPA_PORT_CHANGE_MASK_PARAMS;
+	s->params[PORT_EnumFormat] = SPA_PARAM_INFO(SPA_PARAM_EnumFormat, 0);
+	s->params[PORT_Meta] = SPA_PARAM_INFO(SPA_PARAM_Meta, 0);
+	s->params[PORT_IO] = SPA_PARAM_INFO(SPA_PARAM_IO, 0);
+	s->params[PORT_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
+	s->params[PORT_Buffers] = SPA_PARAM_INFO(SPA_PARAM_Buffers, 0);
+	s->params[PORT_Latency] = SPA_PARAM_INFO(SPA_PARAM_Latency, SPA_PARAM_INFO_WRITE);
+	s->info.params = s->params;
+	s->info.n_params = N_PORT_PARAMS;
 
 	/* first configure default params */
-	add_port_params(impl, p);
+	add_stream_params(impl, s);
 	if ((str = pw_properties_get(props, PW_KEY_FORMAT_DSP)) != NULL) {
+		/* we have a filter port. Make one real port for it that
+		 * we manage. */
 		if (spa_streq(str, "32 bit float mono audio"))
-			add_audio_dsp_port_params(impl, p);
+			add_audio_dsp_stream_params(impl, s);
 		else if (spa_streq(str, "32 bit float RGBA video"))
-			add_video_dsp_port_params(impl, p);
+			add_video_dsp_stream_params(impl, s);
 		else if (spa_streq(str, "8 bit raw midi"))
-			add_control_dsp_port_params(impl, p, 1u << SPA_CONTROL_Midi);
+			add_control_dsp_stream_params(impl, s, 1u << SPA_CONTROL_Midi);
 		else if (spa_streq(str, "8 bit raw control")) {
-			add_control_dsp_port_params(impl, p, 0);
+			add_control_dsp_stream_params(impl, s, 0);
 			pw_properties_set(props, "control.ump", "false");
 		}
 		else if (spa_streq(str, "32 bit raw UMP")) {
-			add_control_dsp_port_params(impl, p, 1u << SPA_CONTROL_UMP);
+			add_control_dsp_stream_params(impl, s, 1u << SPA_CONTROL_UMP);
 			pw_properties_set(props, "control.ump", "true");
 			pw_properties_set(props, PW_KEY_FORMAT_DSP, "8 bit raw midi");
 		}
+		else
+			goto error_free;
+
+		alloc_port(impl, s, 0);
+	} else {
+		void *iface;
+		int res;
+
+		pw_properties_setf(props, "clock.quantum-limit", "%u",
+			impl->context->settings.clock_quantum_limit);
+
+		/* we are a stream, make a converter */
+		s->hnd_convert = pw_context_load_spa_handle(impl->context,
+			SPA_NAME_AUDIO_CONVERT, &props->dict);
+
+		if (s->hnd_convert == NULL)
+			goto error_free;
+
+		if ((res = spa_handle_get_interface(s->hnd_convert,
+						SPA_TYPE_INTERFACE_Node, &iface)) < 0) {
+			pw_log_error("can't get node interface %d", res);
+			goto error_free;
+		}
+		if (iface == NULL)
+			goto error_free;
+
+		s->convert = iface;
+		spa_node_add_listener(s->convert, &s->convert_listener,
+				&convert_events, s);
+
+		link_io(impl, s);
 	}
+
 	/* then override with user provided if any */
-	if (update_params(impl, p, SPA_ID_INVALID, params, n_params) < 0)
+	if (update_params(impl, s, SPA_ID_INVALID, params, n_params) < 0)
 		goto error_free;
 
-	emit_port_info(impl, p, true);
+	if (s->convert)
+		impl->n_streams++;
 
-	return p->user_data;
+	emit_stream_info(impl, s, true);
+	emit_node_info(impl, false);
+
+	return s->user_data;
 
 
 error_free:
-	clear_params(impl, p, SPA_ID_INVALID);
-	free(p);
+	clear_params(impl, s, SPA_ID_INVALID);
+	free(s);
 error_cleanup:
 	pw_properties_free(props);
 	return NULL;
@@ -1898,12 +2589,18 @@ error_cleanup:
 SPA_EXPORT
 int pw_filter_remove_port(void *port_data)
 {
-	struct port *port = SPA_CONTAINER_OF(port_data, struct port, user_data);
-	struct filter *impl = port->filter;
+	struct stream *stream = SPA_CONTAINER_OF(port_data, struct stream, user_data);
+	struct filter *impl = stream->filter;
+	struct port *p;
 
 	ensure_loop(impl->main_loop, return -EIO);
 
-	free_port(impl, port);
+	spa_list_remove(&stream->link);
+
+	spa_list_consume(p, &stream->port_list, link)
+		free_port(impl, p);
+
+	free_stream(impl, stream);
 	return 0;
 }
 
@@ -1940,21 +2637,21 @@ int pw_filter_update_params(struct pw_filter *filter,
 		uint32_t n_params)
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
-	struct port *port;
+	struct stream *stream;
 	int res;
 
 	ensure_loop(impl->main_loop, return -EIO);
 
 	pw_log_debug("%p: update params", filter);
 
-	port = port_data ? SPA_CONTAINER_OF(port_data, struct port, user_data) : NULL;
+	stream = port_data ? SPA_CONTAINER_OF(port_data, struct stream, user_data) : NULL;
 
-	res = update_params(impl, port, SPA_ID_INVALID, params, n_params);
+	res = update_params(impl, stream, SPA_ID_INVALID, params, n_params);
 	if (res < 0)
 		return res;
 
-	if (port)
-		emit_port_info(impl, port, false);
+	if (stream)
+		emit_stream_info(impl, stream, false);
 	else
 		emit_node_info(impl, false);
 
@@ -2022,17 +2719,17 @@ struct pw_loop *pw_filter_get_data_loop(struct pw_filter *filter)
 SPA_EXPORT
 struct pw_buffer *pw_filter_dequeue_buffer(void *port_data)
 {
-	struct port *p = SPA_CONTAINER_OF(port_data, struct port, user_data);
+	struct stream *s = SPA_CONTAINER_OF(port_data, struct stream, user_data);
 	struct buffer *b;
 	int res;
 
-	if (SPA_UNLIKELY((b = pop_queue(p, &p->dequeued)) == NULL)) {
+	if (SPA_UNLIKELY((b = pop_queue(s, &s->dequeued)) == NULL)) {
 		res = -errno;
-		pw_log_trace_fp("%p: no more buffers: %m", p->filter);
+		pw_log_trace_fp("%p: no more buffers: %m", s->filter);
 		errno = -res;
 		return NULL;
 	}
-	pw_log_trace_fp("%p: dequeue buffer %d", p->filter, b->id);
+	pw_log_trace_fp("%p: dequeue buffer %d", s->filter, b->id);
 	SPA_FLAG_SET(b->flags, BUFFER_FLAG_DEQUEUED);
 
 	return &b->this;
@@ -2041,23 +2738,23 @@ struct pw_buffer *pw_filter_dequeue_buffer(void *port_data)
 SPA_EXPORT
 int pw_filter_queue_buffer(void *port_data, struct pw_buffer *buffer)
 {
-	struct port *p = SPA_CONTAINER_OF(port_data, struct port, user_data);
+	struct stream *s = SPA_CONTAINER_OF(port_data, struct stream, user_data);
 	struct buffer *b = SPA_CONTAINER_OF(buffer, struct buffer, this);
 
 	if (!SPA_FLAG_IS_SET(b->flags, BUFFER_FLAG_DEQUEUED)) {
-		pw_log_warn("%p: tried to queue cleared buffer %d", p->filter, b->id);
+		pw_log_warn("%p: tried to queue cleared buffer %d", s->filter, b->id);
 		return -EINVAL;
 	}
 	SPA_FLAG_CLEAR(b->flags, BUFFER_FLAG_DEQUEUED);
 
-	pw_log_trace_fp("%p: queue buffer %d", p->filter, b->id);
-	return push_queue(p, &p->queued, b);
+	pw_log_trace_fp("%p: queue buffer %d", s->filter, b->id);
+	return push_queue(s, &s->queued, b);
 }
 
 SPA_EXPORT
 void *pw_filter_get_dsp_buffer(void *port_data, uint32_t n_samples)
 {
-	struct port *p = SPA_CONTAINER_OF(port_data, struct port, user_data);
+	struct stream *s = SPA_CONTAINER_OF(port_data, struct stream, user_data);
 	struct pw_buffer *buf;
 	struct spa_data *d;
 
@@ -2066,12 +2763,13 @@ void *pw_filter_get_dsp_buffer(void *port_data, uint32_t n_samples)
 
 	d = &buf->buffer->datas[0];
 
-	if (p->direction == SPA_DIRECTION_OUTPUT) {
+	if (s->direction == SPA_DIRECTION_OUTPUT) {
 		d->chunk->offset = 0;
 		d->chunk->size = n_samples * sizeof(float);
 		d->chunk->stride = sizeof(float);
 		d->chunk->flags = 0;
 	}
+
 	pw_filter_queue_buffer(port_data, buf);
 
 	return d->data;
@@ -2092,6 +2790,10 @@ do_flush(struct spa_loop *loop,
 			push_queue(impl, &impl->dequeued, b);
 	}
 	while (b);
+
+	impl->time.queued = impl->queued.outcount = impl->dequeued.incount =
+		impl->dequeued.outcount = impl->queued.incount;
+
 #endif
 	return 0;
 }

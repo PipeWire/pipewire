@@ -165,13 +165,10 @@ struct filter {
 #define NODE_PropInfo		0
 #define NODE_Props		1
 #define NODE_ProcessLatency	2
-#define NODE_Latency            3
-#define NODE_EnumFormat		4
-#define NODE_Format		5
-#define NODE_EnumPortConfig     6
-#define NODE_PortConfig         7
-#define NODE_Tag                8
-#define N_NODE_PARAMS		9
+#define NODE_EnumPortConfig     3
+#define NODE_PortConfig         4
+#define NODE_Tag                5
+#define N_NODE_PARAMS		6
 	struct spa_param_info params[N_NODE_PARAMS];
         uint32_t convert_params_flags[N_NODE_PARAMS];
 
@@ -208,12 +205,6 @@ static int get_param_index(uint32_t id)
 		return NODE_Props;
 	case SPA_PARAM_ProcessLatency:
 		return NODE_ProcessLatency;
-	case SPA_PARAM_Latency:
-		return NODE_Latency;
-	case SPA_PARAM_EnumFormat:
-		return NODE_EnumFormat;
-	case SPA_PARAM_Format:
-		return NODE_Format;
 	case SPA_PARAM_EnumPortConfig:
 		return NODE_EnumPortConfig;
 	case SPA_PARAM_PortConfig:
@@ -312,25 +303,27 @@ static int add_param(struct filter *impl, struct stream *stream,
 
 	if (stream != NULL) {
 		idx = get_stream_param_index(id);
-		spa_list_append(&stream->param_list, &p->link);
 		if (idx != -1) {
+			spa_list_append(&stream->param_list, &p->link);
 			stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
 			stream->params[idx].flags |= SPA_PARAM_INFO_READ;
 			stream->params[idx].user++;
 		}
-		if (id == SPA_PARAM_EnumFormat ||
-		    id == SPA_PARAM_Format) {
-			idx = get_param_index(id);
-			if (idx != -1) {
-				impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
-				impl->params[idx].flags |= SPA_PARAM_INFO_READ;
-				impl->params[idx].user++;
-			}
+		if (id == SPA_PARAM_EnumFormat)
+			idx = NODE_EnumPortConfig;
+		else if (id == SPA_PARAM_Format)
+			idx = NODE_PortConfig;
+		else
+			idx = -1;
+		if (idx != -1) {
+			impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
+			impl->params[idx].flags |= SPA_PARAM_INFO_READ;
+			impl->params[idx].user++;
 		}
 	} else {
 		idx = get_param_index(id);
-		spa_list_append(&impl->param_list, &p->link);
 		if (idx != -1) {
+			spa_list_append(&impl->param_list, &p->link);
 			impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
 			impl->params[idx].flags |= SPA_PARAM_INFO_READ;
 			impl->params[idx].user++;
@@ -566,7 +559,7 @@ static int enum_params(struct filter *d, struct stream *s, int seq,
 }
 
 static int streams_enum_params(struct filter *impl, int seq, uint32_t id, uint32_t start, uint32_t num,
-		const struct spa_pod *filter, bool on_convert)
+		const struct spa_pod *filter)
 {
 	struct stream *s;
 	int count;
@@ -575,16 +568,65 @@ static int streams_enum_params(struct filter *impl, int seq, uint32_t id, uint32
 		if (s->id != ((start >> 16) & 0xff))
 			continue;
 
-		if (s->convert && on_convert) {
-			count = spa_node_enum_params(s->convert, seq, id, start & 0xffff, num, filter);
-		} else {
-			count = enum_params(impl, s, seq, id, start & 0xffff, num, filter);
-		}
+		count = enum_params(impl, s, seq, id, start & 0xffff, num, filter);
 		if (count < 0)
 			return count;
 		if ((uint32_t)count >= num)
 			break;
 		num -= count;
+		start += count;
+		start += 0x10000;
+	}
+	return 0;
+}
+
+static int streams_enum_port_config(struct filter *impl, int seq, uint32_t id, uint32_t fmt_id,
+		uint32_t start, uint32_t num,
+		const struct spa_pod *filter)
+{
+	struct stream *s;
+	uint8_t buffer[1024];
+        spa_auto(spa_pod_dynamic_builder) b = { 0 };
+        struct spa_pod_builder_state state;
+	int res, count;
+
+	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 4096);
+	spa_pod_builder_get_state(&b.b, &state);
+
+	spa_list_for_each(s, &impl->stream_list, link) {
+		struct param *p;
+		const char *group;
+
+		if (s->id != ((start >> 16) & 0xff))
+			continue;
+
+		group = pw_properties_get(s->props, PW_KEY_PORT_GROUP);
+
+		spa_list_for_each(p, &s->param_list, link) {
+			struct spa_pod *param;
+			struct spa_pod *f1, *f2 = NULL;
+
+			param = p->param;
+			if (param == NULL || p->id != fmt_id)
+				continue;
+
+			spa_pod_builder_reset(&b.b, &state);
+			f1 = spa_pod_builder_add_object(&b.b,
+					SPA_TYPE_OBJECT_ParamPortConfig, id,
+					SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(s->direction),
+					SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(group),
+					SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(param));
+
+		        if (filter) {
+		                if ((res = spa_pod_filter(&b.b, &f2, f1, filter)) < 0)
+		                        continue;
+		        }
+		        else {
+		                f2 = f1;
+		        }
+			if (s->convert)
+				spa_node_enum_params(s->convert, seq, id, start, num, f2);
+		}
 		start += count;
 		start += 0x10000;
 	}
@@ -600,18 +642,15 @@ static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, 
 
 	switch (id) {
 	case SPA_PARAM_EnumPortConfig:
+		return streams_enum_port_config(impl, seq, id, SPA_PARAM_EnumFormat, start, num, filter);
 	case SPA_PARAM_PortConfig:
-		return streams_enum_params(impl, seq, id, start, num, filter, true);
+		return streams_enum_port_config(impl, seq, id, SPA_PARAM_EnumFormat, start, num, filter);
 	case SPA_PARAM_PropInfo:
 	case SPA_PARAM_Props:
 	case SPA_PARAM_ProcessLatency:
 		return enum_params(impl, NULL, seq, id, start, num, filter);
-	case SPA_PARAM_EnumFormat:
-	case SPA_PARAM_Format:
-		return streams_enum_params(impl, seq, id, start, num, filter, false);
-	case SPA_PARAM_Latency:
 	case SPA_PARAM_Tag:
-		return streams_enum_params(impl, seq, id, start, num, filter, false);
+		return streams_enum_params(impl, seq, id, start, num, filter);
 	default:
 		return -ENOENT;
 	}
@@ -1051,9 +1090,8 @@ static void emit_stream_info(struct filter *d, struct stream *s, bool full)
 				}
 			}
 		}
-		if (s->convert == NULL)
-			spa_list_for_each(p, &s->port_list, link)
-				spa_node_emit_port_info(&d->hooks, s->direction, p->id, &s->info);
+		spa_list_for_each(p, &s->port_list, link)
+			spa_node_emit_port_info(&d->hooks, s->direction, p->id, &s->info);
 	}
 	s->info.change_mask = old;
 }
@@ -1906,9 +1944,6 @@ filter_new(struct pw_context *context, const char *name,
 	impl->params[NODE_PropInfo] = SPA_PARAM_INFO(SPA_PARAM_PropInfo, 0);
 	impl->params[NODE_Props] = SPA_PARAM_INFO(SPA_PARAM_Props, SPA_PARAM_INFO_WRITE);
 	impl->params[NODE_ProcessLatency] = SPA_PARAM_INFO(SPA_PARAM_ProcessLatency, 0);
-	impl->params[NODE_Latency] = SPA_PARAM_INFO(SPA_PARAM_Latency, 0);
-	impl->params[NODE_EnumFormat] = SPA_PARAM_INFO(SPA_PARAM_EnumFormat, 0);
-	impl->params[NODE_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
 	impl->params[NODE_EnumPortConfig] = SPA_PARAM_INFO(SPA_PARAM_EnumPortConfig, SPA_PARAM_INFO_READ);
 	impl->params[NODE_PortConfig] = SPA_PARAM_INFO(SPA_PARAM_PortConfig, SPA_PARAM_INFO_WRITE);
 	impl->params[NODE_Tag] = SPA_PARAM_INFO(SPA_PARAM_Tag, SPA_PARAM_INFO_READ);
@@ -2639,6 +2674,7 @@ void *pw_filter_add_port(struct pw_filter *filter,
 	s->params[PORT_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
 	s->params[PORT_Buffers] = SPA_PARAM_INFO(SPA_PARAM_Buffers, 0);
 	s->params[PORT_Latency] = SPA_PARAM_INFO(SPA_PARAM_Latency, SPA_PARAM_INFO_WRITE);
+	s->params[PORT_Tag] = SPA_PARAM_INFO(SPA_PARAM_Tag, 0);
 	s->info.params = s->params;
 	s->info.n_params = N_PORT_PARAMS;
 

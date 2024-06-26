@@ -265,6 +265,34 @@ static void fix_datatype(struct spa_pod *param)
 }
 
 static int add_param(struct filter *impl, struct stream *stream,
+		uint32_t id, uint32_t flags, const struct spa_pod *param);
+
+static int add_port_config(struct filter *impl, struct stream *stream,
+		uint32_t id, uint32_t config_id, struct spa_pod *format)
+{
+	uint8_t buffer[1024];
+        spa_auto(spa_pod_dynamic_builder) b = { 0 };
+	const struct spa_pod *f1;;
+	struct spa_pod *param = NULL;
+	const char *group;
+	uint32_t start = 0;
+
+	group = pw_properties_get(stream->props, PW_KEY_PORT_GROUP);
+
+	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 4096);
+	f1 = spa_pod_builder_add_object(&b.b,
+			SPA_TYPE_OBJECT_ParamPortConfig, config_id,
+			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(stream->direction),
+			SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(group),
+			SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(format));
+
+	if (spa_node_enum_params_sync(stream->convert, config_id, &start, f1, &param, &b.b) > 0)
+		add_param(impl, stream, config_id, 0, param);
+
+	return 0;
+}
+
+static int add_param(struct filter *impl, struct stream *stream,
 		uint32_t id, uint32_t flags, const struct spa_pod *param)
 {
 	struct param *p;
@@ -275,7 +303,7 @@ static int add_param(struct filter *impl, struct stream *stream,
 	if (param == NULL || !spa_pod_object_has_props((struct spa_pod_object*)param))
 		return 0;
 
-	pw_log_pod(SPA_LOG_LEVEL_DEBUG, param);
+	pw_log_pod(SPA_LOG_LEVEL_INFO, param);
 
 	if (id == SPA_ID_INVALID)
 		id = SPA_POD_OBJECT_ID(param);
@@ -302,28 +330,34 @@ static int add_param(struct filter *impl, struct stream *stream,
 			spa_debug_type_find_name(spa_type_param, id));
 
 	if (stream != NULL) {
+		uint32_t config_id = 0;
+
+		spa_list_append(&stream->param_list, &p->link);
+
 		idx = get_stream_param_index(id);
 		if (idx != -1) {
-			spa_list_append(&stream->param_list, &p->link);
 			stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PARAMS;
 			stream->params[idx].flags |= SPA_PARAM_INFO_READ;
 			stream->params[idx].user++;
 		}
-		if (id == SPA_PARAM_EnumFormat)
+		if (id == SPA_PARAM_EnumFormat) {
 			idx = NODE_EnumPortConfig;
-		else if (id == SPA_PARAM_Format)
+			config_id = SPA_PARAM_EnumPortConfig;
+		} else if (id == SPA_PARAM_Format) {
 			idx = NODE_PortConfig;
-		else
+			config_id = SPA_PARAM_PortConfig;
+		} else
 			idx = -1;
 		if (idx != -1) {
+			add_port_config(impl, stream, id, config_id, p->param);
 			impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
 			impl->params[idx].flags |= SPA_PARAM_INFO_READ;
 			impl->params[idx].user++;
 		}
 	} else {
+		spa_list_append(&impl->param_list, &p->link);
 		idx = get_param_index(id);
 		if (idx != -1) {
-			spa_list_append(&impl->param_list, &p->link);
 			impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
 			impl->params[idx].flags |= SPA_PARAM_INFO_READ;
 			impl->params[idx].user++;
@@ -376,6 +410,10 @@ static void clear_params(struct filter *impl, struct stream *stream, uint32_t id
 					stream->params[idx].flags &= ~SPA_PARAM_INFO_READ;
 					stream->params[idx].user++;
 				}
+				if (id == SPA_PARAM_EnumFormat)
+					clear_params(impl, stream, SPA_PARAM_EnumPortConfig);
+				else if (id == SPA_PARAM_Format)
+					clear_params(impl, stream, SPA_PARAM_PortConfig);
 			} else {
 				if ((idx = get_param_index(id)) != -1) {
 					impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
@@ -565,68 +603,16 @@ static int streams_enum_params(struct filter *impl, int seq, uint32_t id, uint32
 	int count;
 
 	spa_list_for_each(s, &impl->stream_list, link) {
+		if (num == 0)
+			break;
 		if (s->id != ((start >> 16) & 0xff))
 			continue;
-
 		count = enum_params(impl, s, seq, id, start & 0xffff, num, filter);
 		if (count < 0)
 			return count;
 		if ((uint32_t)count >= num)
 			break;
 		num -= count;
-		start += count;
-		start += 0x10000;
-	}
-	return 0;
-}
-
-static int streams_enum_port_config(struct filter *impl, int seq, uint32_t id, uint32_t fmt_id,
-		uint32_t start, uint32_t num,
-		const struct spa_pod *filter)
-{
-	struct stream *s;
-	uint8_t buffer[1024];
-        spa_auto(spa_pod_dynamic_builder) b = { 0 };
-        struct spa_pod_builder_state state;
-	int res, count;
-
-	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 4096);
-	spa_pod_builder_get_state(&b.b, &state);
-
-	spa_list_for_each(s, &impl->stream_list, link) {
-		struct param *p;
-		const char *group;
-
-		if (s->id != ((start >> 16) & 0xff))
-			continue;
-
-		group = pw_properties_get(s->props, PW_KEY_PORT_GROUP);
-
-		spa_list_for_each(p, &s->param_list, link) {
-			struct spa_pod *param;
-			struct spa_pod *f1, *f2 = NULL;
-
-			param = p->param;
-			if (param == NULL || p->id != fmt_id)
-				continue;
-
-			spa_pod_builder_reset(&b.b, &state);
-			f1 = spa_pod_builder_add_object(&b.b,
-					SPA_TYPE_OBJECT_ParamPortConfig, id,
-					SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(s->direction),
-					SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(group),
-					SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(param));
-
-		        if (filter) {
-		                if ((res = spa_pod_filter(&b.b, &f2, f1, filter)) < 0)
-		                        continue;
-		        }
-		        else {
-		                f2 = f1;
-		        }
-			if (s->convert)
-				spa_node_enum_params(s->convert, seq, id, start, num, f2);
-		}
 		start += count;
 		start += 0x10000;
 	}
@@ -642,24 +628,28 @@ static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, 
 
 	switch (id) {
 	case SPA_PARAM_EnumPortConfig:
-		return streams_enum_port_config(impl, seq, id, SPA_PARAM_EnumFormat, start, num, filter);
 	case SPA_PARAM_PortConfig:
-		return streams_enum_port_config(impl, seq, id, SPA_PARAM_EnumFormat, start, num, filter);
+	case SPA_PARAM_Tag:
+		return streams_enum_params(impl, seq, id, start, num, filter);
 	case SPA_PARAM_PropInfo:
 	case SPA_PARAM_Props:
 	case SPA_PARAM_ProcessLatency:
 		return enum_params(impl, NULL, seq, id, start, num, filter);
-	case SPA_PARAM_Tag:
-		return streams_enum_params(impl, seq, id, start, num, filter);
 	default:
 		return -ENOENT;
 	}
 	return 0;
 }
 
-static struct stream *find_stream(struct filter *impl, uint32_t id)
+static struct stream *find_stream(struct filter *impl, const char *group)
 {
-	return pw_map_lookup(&impl->streams, id);
+	struct stream *s;
+	spa_list_for_each(s, &impl->stream_list, link) {
+		const char *g = pw_properties_get(s->props, PW_KEY_PORT_GROUP);
+		if (group == NULL || g == NULL || spa_streq(g, group))
+			return s;
+	}
+	return NULL;
 }
 
 static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struct spa_pod *param)
@@ -667,15 +657,25 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struc
 	struct filter *impl = object;
 	struct pw_filter *filter = &impl->this;
 	struct stream *stream = NULL;
+	const char *group = NULL;
 	int res = 0;
 
 	switch (id) {
 	case SPA_PARAM_Props:
+		if (spa_pod_parse_object(param,
+				SPA_TYPE_OBJECT_Props, NULL,
+				SPA_PROP_group, SPA_POD_OPT_String(&group)) < 0)
+			return -EINVAL;
+		break;
 	case SPA_PARAM_PortConfig:
-		stream = find_stream(impl, 0);
+		if (spa_pod_parse_object(param,
+				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
+				SPA_PARAM_PORT_CONFIG_group, SPA_POD_OPT_String(&group)) < 0)
+			return -EINVAL;
 		break;
 	}
 
+	stream = find_stream(impl, group);
 	if (stream != NULL && stream->convert) {
 		res = spa_node_set_param(stream->convert, id, flags, param);
 		if (res < 0)
@@ -1944,7 +1944,7 @@ filter_new(struct pw_context *context, const char *name,
 	impl->params[NODE_PropInfo] = SPA_PARAM_INFO(SPA_PARAM_PropInfo, 0);
 	impl->params[NODE_Props] = SPA_PARAM_INFO(SPA_PARAM_Props, SPA_PARAM_INFO_WRITE);
 	impl->params[NODE_ProcessLatency] = SPA_PARAM_INFO(SPA_PARAM_ProcessLatency, 0);
-	impl->params[NODE_EnumPortConfig] = SPA_PARAM_INFO(SPA_PARAM_EnumPortConfig, SPA_PARAM_INFO_READ);
+	impl->params[NODE_EnumPortConfig] = SPA_PARAM_INFO(SPA_PARAM_EnumPortConfig, 0);
 	impl->params[NODE_PortConfig] = SPA_PARAM_INFO(SPA_PARAM_PortConfig, SPA_PARAM_INFO_WRITE);
 	impl->params[NODE_Tag] = SPA_PARAM_INFO(SPA_PARAM_Tag, SPA_PARAM_INFO_READ);
 	impl->info.params = impl->params;

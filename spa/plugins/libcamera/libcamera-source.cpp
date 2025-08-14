@@ -64,6 +64,51 @@ struct format_info {
 				       uint32_t format);
 };
 
+struct stream_format {
+	const format_info *info = nullptr;
+	libcamera::Size size;
+	std::optional<libcamera::ColorSpace> color_space;
+
+	[[nodiscard]]
+	static std::optional<stream_format> from(const spa_video_info& format)
+	{
+		spa_video_format video_format = SPA_VIDEO_FORMAT_ENCODED;
+		const spa_rectangle *size = nullptr;
+
+		switch (format.media_subtype) {
+		case SPA_MEDIA_SUBTYPE_raw:
+			video_format = format.info.raw.format;
+			size = &format.info.raw.size;
+			break;
+		case SPA_MEDIA_SUBTYPE_mjpg:
+		case SPA_MEDIA_SUBTYPE_jpeg:
+			video_format = SPA_VIDEO_FORMAT_ENCODED;
+			size = &format.info.mjpg.size;
+			break;
+		case SPA_MEDIA_SUBTYPE_h264:
+			video_format = SPA_VIDEO_FORMAT_ENCODED;
+			size = &format.info.h264.size;
+			break;
+		default:
+			return {};
+		}
+
+		const auto *info = format_info::find(format.media_type, format.media_subtype, video_format);
+		if (!info)
+			return {};
+
+		return {{
+			.info = info,
+			.size = { size->width, size->height },
+			/*
+			 * `SPA_PARAM_EnumFormat` does not advertise color space at the moment,
+			 * so ignore it when parsing the spa-side format.
+			 */
+			.color_space = {},
+		}};
+	}
+};
+
 #define MAX_BUFFERS	32
 #define MASK_BUFFERS	31
 
@@ -81,7 +126,7 @@ struct buffer {
 struct port {
 	struct impl *impl;
 
-	std::optional<spa_video_info> current_format;
+	std::optional<stream_format> current_format;
 
 	StreamConfiguration streamConfig;
 
@@ -658,41 +703,18 @@ next_fmt:
 int spa_libcamera_set_format(struct impl *impl, struct port *port,
 		struct spa_video_info *format, bool try_only)
 {
-	uint32_t video_format;
-	struct spa_rectangle *size = nullptr;
 	CameraConfiguration::Status validation;
 	int res;
 
-	switch (format->media_subtype) {
-	case SPA_MEDIA_SUBTYPE_raw:
-		video_format = format->info.raw.format;
-		size = &format->info.raw.size;
-		break;
-	case SPA_MEDIA_SUBTYPE_mjpg:
-	case SPA_MEDIA_SUBTYPE_jpeg:
-		video_format = SPA_VIDEO_FORMAT_ENCODED;
-		size = &format->info.mjpg.size;
-		break;
-	case SPA_MEDIA_SUBTYPE_h264:
-		video_format = SPA_VIDEO_FORMAT_ENCODED;
-		size = &format->info.h264.size;
-		break;
-	default:
-		video_format = SPA_VIDEO_FORMAT_ENCODED;
-		break;
-	}
-
-	const auto *info = format_info::find(format->media_type, format->media_subtype, video_format);
-	if (info == nullptr || size == nullptr) {
-		spa_log_error(impl->log, "unknown media type %d %d %d", format->media_type,
-			      format->media_subtype, video_format);
+	auto f = stream_format::from(*format);
+	if (!f)
 		return -EINVAL;
-	}
+
 	StreamConfiguration& streamConfig = impl->config->at(0);
 
-	streamConfig.pixelFormat = info->pix;
-	streamConfig.size.width = size->width;
-	streamConfig.size.height = size->height;
+	streamConfig.pixelFormat = f->info->pix;
+	streamConfig.size = f->size;
+	streamConfig.colorSpace = f->color_space;
 	streamConfig.bufferCount = 8;
 
 	validation = impl->config->validate();
@@ -722,6 +744,8 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 		SPA_PORT_FLAG_PHYSICAL |
 		SPA_PORT_FLAG_TERMINAL;
 	port->info.rate = {};
+
+	port->current_format = *f;
 
 	return 0;
 error:
@@ -1395,32 +1419,20 @@ int port_get_format(struct impl *impl, struct port *port,
 	if (index > 0)
 		return 0;
 
+	const auto& format = *port->current_format;
+	const spa_rectangle size = { format.size.width, format.size.height };
+
 	spa_pod_builder_push_object(builder, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_Format);
 	spa_pod_builder_add(builder,
-		SPA_FORMAT_mediaType,    SPA_POD_Id(port->current_format->media_type),
-		SPA_FORMAT_mediaSubtype, SPA_POD_Id(port->current_format->media_subtype),
+		SPA_FORMAT_mediaType,    SPA_POD_Id(format.info->media_type),
+		SPA_FORMAT_mediaSubtype, SPA_POD_Id(format.info->media_subtype),
+		SPA_FORMAT_VIDEO_size,   SPA_POD_Rectangle(&size),
 		0);
 
-	switch (port->current_format->media_subtype) {
-	case SPA_MEDIA_SUBTYPE_raw:
+	if (format.info->media_subtype == SPA_MEDIA_SUBTYPE_raw) {
 		spa_pod_builder_add(builder,
-			SPA_FORMAT_VIDEO_format,    SPA_POD_Id(port->current_format->info.raw.format),
-			SPA_FORMAT_VIDEO_size,      SPA_POD_Rectangle(&port->current_format->info.raw.size),
+			SPA_FORMAT_VIDEO_format, SPA_POD_Id(format.info->format),
 			0);
-		break;
-	case SPA_MEDIA_SUBTYPE_mjpg:
-	case SPA_MEDIA_SUBTYPE_jpeg:
-		spa_pod_builder_add(builder,
-			SPA_FORMAT_VIDEO_size,      SPA_POD_Rectangle(&port->current_format->info.mjpg.size),
-			0);
-		break;
-	case SPA_MEDIA_SUBTYPE_h264:
-		spa_pod_builder_add(builder,
-			SPA_FORMAT_VIDEO_size,      SPA_POD_Rectangle(&port->current_format->info.h264.size),
-			0);
-		break;
-	default:
-		return -EIO;
 	}
 
 	*param = spa_pod_builder_pop(builder, &f);
@@ -1863,9 +1875,6 @@ int port_set_format(struct impl *impl, struct port *port,
 		res = spa_libcamera_set_format(impl, port, &info, try_only);
 		if (res < 0)
 			return res;
-
-		if (!try_only)
-			port->current_format = info;
 	}
 
 	if (try_only)

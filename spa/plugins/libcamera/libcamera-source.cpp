@@ -107,6 +107,33 @@ struct stream_format {
 			.color_space = {},
 		}};
 	}
+
+	[[nodiscard]]
+	static std::optional<stream_format> from(const libcamera::StreamConfiguration& cfg)
+	{
+		const auto *info = format_info::find(cfg.pixelFormat);
+		if (!info)
+			return {};
+
+		return {{
+			.info = info,
+			.size = cfg.size,
+			.color_space = cfg.colorSpace,
+		}};
+	}
+
+	[[nodiscard]]
+	bool transparently_adjustable_to(const stream_format& other) const
+	{
+		if (info != other.info)
+			return false;
+		if (size != other.size)
+			return false;
+		if (color_space && *color_space != other.color_space)
+			return false;
+
+		return true;
+	}
 };
 
 #define MAX_BUFFERS	32
@@ -701,9 +728,8 @@ next_fmt:
 }
 
 int spa_libcamera_set_format(struct impl *impl, struct port *port,
-		struct spa_video_info *format, bool try_only)
+		struct spa_video_info *format, bool try_only, bool allow_adjust)
 {
-	CameraConfiguration::Status validation;
 	int res;
 
 	auto f = stream_format::from(*format);
@@ -717,9 +743,34 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 	streamConfig.colorSpace = f->color_space;
 	streamConfig.bufferCount = 8;
 
-	validation = impl->config->validate();
-	if (validation == CameraConfiguration::Invalid)
+	switch (impl->config->validate()) {
+	case libcamera::CameraConfiguration::Status::Valid:
+		/*
+		 * E.g. if `colorSpace` is an empty optional, then
+		 * changes to that won't be reported as `Adjusted`,
+		 * so always check the actual format.
+		 */
+	case libcamera::CameraConfiguration::Status::Adjusted: {
+		/*
+		 * This rejects adjustments to unsupported pixel formats,
+		 * but such adjustment is not expected to happen because
+		 * only supported pixel formats are advertised.
+		 */
+		auto actual_format = stream_format::from(streamConfig);
+		if (!actual_format)
+			return -EINVAL;
+
+		if (!allow_adjust && !f->transparently_adjustable_to(*actual_format))
+			return -EINVAL;
+
+		*f = *actual_format;
+
+		break;
+	}
+	case libcamera::CameraConfiguration::Status::Invalid:
+	default:
 		return -EINVAL;
+	}
 
 	if (try_only)
 		return 0;
@@ -1825,6 +1876,7 @@ int port_set_format(struct impl *impl, struct port *port,
 		    uint32_t flags, const struct spa_pod *format)
 {
 	const bool try_only = SPA_FLAG_IS_SET(flags, SPA_NODE_PARAM_FLAG_TEST_ONLY);
+	const bool allow_adjust = SPA_FLAG_IS_SET(flags, SPA_NODE_PARAM_FLAG_NEAREST);
 
 	if (!try_only) {
 		spa_libcamera_stream_off(impl);
@@ -1872,7 +1924,7 @@ int port_set_format(struct impl *impl, struct port *port,
 			return -EINVAL;
 		}
 
-		res = spa_libcamera_set_format(impl, port, &info, try_only);
+		res = spa_libcamera_set_format(impl, port, &info, try_only, allow_adjust);
 		if (res < 0)
 			return res;
 	}

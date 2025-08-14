@@ -49,6 +49,21 @@ using namespace libcamera;
 
 namespace {
 
+struct format_info {
+	libcamera::PixelFormat pix;
+	spa_video_format format;
+	spa_media_type media_type;
+	spa_media_subtype media_subtype;
+
+	[[nodiscard]]
+	static const format_info *find(const libcamera::PixelFormat& pix);
+
+	[[nodiscard]]
+	static const format_info *find(uint32_t type,
+				       uint32_t subtype,
+				       uint32_t format);
+};
+
 #define MAX_BUFFERS	32
 #define MASK_BUFFERS	31
 
@@ -394,15 +409,8 @@ int spa_libcamera_clear_buffers(struct port *port)
 	return 0;
 }
 
-struct format_info {
-	PixelFormat pix;
-	spa_video_format format;
-	spa_media_type media_type;
-	spa_media_subtype media_subtype;
-};
-
 #define MAKE_FMT(pix,fmt,mt,mst) { pix, SPA_VIDEO_FORMAT_ ##fmt, SPA_MEDIA_TYPE_ ##mt, SPA_MEDIA_SUBTYPE_ ##mst }
-const struct format_info format_info[] = {
+constexpr format_info supported_formats[] = {
 	/* RGB formats */
 	MAKE_FMT(formats::R8, GRAY8, video, raw),
 	MAKE_FMT(formats::RGB565, RGB16, video, raw),
@@ -437,9 +445,9 @@ const struct format_info format_info[] = {
 #undef MAKE_FMT
 };
 
-const struct format_info *video_format_to_info(const PixelFormat &pix)
+const format_info *format_info::find(const libcamera::PixelFormat& pix)
 {
-	for (const auto& f : format_info) {
+	for (const auto& f : supported_formats) {
 		if (f.pix == pix)
 			return &f;
 	}
@@ -447,10 +455,9 @@ const struct format_info *video_format_to_info(const PixelFormat &pix)
 	return nullptr;
 }
 
-const struct format_info *find_format_info_by_media_type(
-	uint32_t type, uint32_t subtype, uint32_t format)
+const format_info *format_info::find(uint32_t type, uint32_t subtype, uint32_t format)
 {
-	for (const auto& f : format_info) {
+	for (const auto& f : supported_formats) {
 		if (f.media_type == type && f.media_subtype == subtype && f.format == format)
 			return &f;
 	}
@@ -557,7 +564,7 @@ next_fmt:
 	auto format = pixel_formats[port->fmt_index];
 	spa_log_debug(impl->log, "format: %s", format.toString().c_str());
 
-	const auto *info = video_format_to_info(format);
+	const auto *info = format_info::find(format);
 	if (info == nullptr) {
 		spa_log_debug(impl->log, "unknown format");
 		port->fmt_index++;
@@ -651,7 +658,6 @@ next_fmt:
 int spa_libcamera_set_format(struct impl *impl, struct port *port,
 		struct spa_video_info *format, bool try_only)
 {
-	const struct format_info *info = nullptr;
 	uint32_t video_format;
 	struct spa_rectangle *size = nullptr;
 	CameraConfiguration::Status validation;
@@ -676,8 +682,7 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 		break;
 	}
 
-	info = find_format_info_by_media_type(format->media_type,
-					      format->media_subtype, video_format);
+	const auto *info = format_info::find(format->media_type, format->media_subtype, video_format);
 	if (info == nullptr || size == nullptr) {
 		spa_log_error(impl->log, "unknown media type %d %d %d", format->media_type,
 			      format->media_subtype, video_format);

@@ -136,6 +136,14 @@ struct stream_format {
 	}
 };
 
+struct stream_params {
+	stream_format format;
+	libcamera::Stream *stream = nullptr;
+	uint32_t stride = 0;
+	uint32_t frame_size = 0;
+	uint32_t n_buffers = 0;
+};
+
 #define MAX_BUFFERS	32
 #define MASK_BUFFERS	31
 
@@ -153,9 +161,7 @@ struct buffer {
 struct port {
 	struct impl *impl;
 
-	std::optional<stream_format> current_format;
-
-	StreamConfiguration streamConfig;
+	std::optional<stream_params> current_format;
 
 	uint32_t buffers_blocks = 1;
 
@@ -333,7 +339,7 @@ struct impl {
 				continue;
 
 			p.clear_buffers();
-			std::ignore = allocator.free(p.streamConfig.stream());
+			std::ignore = allocator.free(p.current_format->stream);
 			p.current_format.reset();
 		}
 	}
@@ -437,9 +443,8 @@ std::size_t count_unique_fds(std::span<const libcamera::FrameBuffer::Plane> plan
 	return c;
 }
 
-int allocBuffers(struct impl *impl, struct port *port, unsigned int count)
+int allocBuffers(struct impl *impl, struct port *port, libcamera::Stream *stream)
 {
-	libcamera::Stream *stream = port->streamConfig.stream();
 	int res;
 
 	if (!impl->requestPool.empty())
@@ -449,7 +454,7 @@ int allocBuffers(struct impl *impl, struct port *port, unsigned int count)
 		return res;
 
 	const auto& bufs = impl->allocator.buffers(stream);
-	if (bufs.empty() || bufs.size() != count) {
+	if (bufs.size() <= 0) {
 		res = -ENOBUFS;
 		goto err;
 	}
@@ -479,7 +484,7 @@ int allocBuffers(struct impl *impl, struct port *port, unsigned int count)
 		goto err;
 	}
 
-	return 0;
+	return bufs.size();
 
 err:
 	impl->requestPool.clear();
@@ -789,9 +794,7 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 	if (res != 0)
 		goto error;
 
-	port->streamConfig = impl->config->at(0);
-
-	if ((res = allocBuffers(impl, port, port->streamConfig.bufferCount)) < 0)
+	if ((res = allocBuffers(impl, port, streamConfig.stream())) < 0)
 		goto error;
 
 	setup_initial_controls(impl->camera->controls(), impl->initial_controls);
@@ -803,7 +806,13 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 		SPA_PORT_FLAG_TERMINAL;
 	port->info.rate = {};
 
-	port->current_format = *f;
+	port->current_format = stream_params {
+		.format = *f,
+		.stream = streamConfig.stream(),
+		.stride = streamConfig.stride,
+		.frame_size = streamConfig.frameSize,
+		.n_buffers = uint32_t(res),
+	};
 
 	return 0;
 error:
@@ -1126,10 +1135,11 @@ void handle_completed_request(struct impl *impl, libcamera::Request *request)
 		return;
 	}
 
-	const FrameBuffer *buffer = request->findBuffer(port->streamConfig.stream());
+	auto *stream = port->current_format->stream;
+	const FrameBuffer *buffer = request->findBuffer(stream);
 	if (buffer == nullptr) {
 		spa_log_warn(impl->log, "%p: request %p[%" PRIu64 "] has no buffer for stream %p",
-				impl, request, request_id, port->streamConfig.stream());
+				impl, request, request_id, stream);
 		return;
 	}
 
@@ -1279,11 +1289,8 @@ spa_libcamera_alloc_buffers(struct impl *impl, struct port *port,
 	if (port->n_buffers > 0)
 		return -EIO;
 
-	Stream *stream = impl->config->at(0).stream();
-	const std::vector<std::unique_ptr<FrameBuffer>> &bufs =
-			impl->allocator.buffers(stream);
-
-	if (n_buffers > 0 && bufs.size() != n_buffers)
+	const auto& bufs = impl->allocator.buffers(port->current_format->stream);
+	if (n_buffers > 0 && port->current_format->n_buffers != n_buffers)
 		return -EINVAL;
 
 	const auto choose_memtype = [](uint32_t t) {
@@ -1337,7 +1344,7 @@ spa_libcamera_alloc_buffers(struct impl *impl, struct port *port,
 			d[j].fd = -1;
 			d[j].mapoffset = 0;
 			d[j].data = nullptr;
-			d[j].chunk->stride = port->streamConfig.stride;
+			d[j].chunk->stride = port->current_format->stride;
 			d[j].chunk->flags = 0;
 			/* Update parameters according to the plane information */
 			if (buffers[i]->n_datas < planes.size()) {
@@ -1477,7 +1484,7 @@ int port_get_format(struct impl *impl, struct port *port,
 	if (index > 0)
 		return 0;
 
-	const auto& format = *port->current_format;
+	const auto& format = port->current_format->format;
 	const spa_rectangle size = { format.size.width, format.size.height };
 
 	spa_pod_builder_push_object(builder, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_Format);
@@ -1811,17 +1818,12 @@ next:
 		if (result.index > 0)
 			return 0;
 
-		/* Get the number of buffers to be used from libcamera and send the same to pipewire
-		 * so that exact number of buffers are allocated
-		 */
-		uint32_t n_buffers = port->streamConfig.bufferCount;
-
 		param = spa_pod_builder_add_object(&b,
 			SPA_TYPE_OBJECT_ParamBuffers, id,
-			SPA_PARAM_BUFFERS_buffers, SPA_POD_Int(n_buffers),
+			SPA_PARAM_BUFFERS_buffers, SPA_POD_Int(port->current_format->n_buffers),
 			SPA_PARAM_BUFFERS_blocks,  SPA_POD_Int(port->buffers_blocks),
-			SPA_PARAM_BUFFERS_size,    SPA_POD_Int(port->streamConfig.frameSize),
-			SPA_PARAM_BUFFERS_stride,  SPA_POD_Int(port->streamConfig.stride));
+			SPA_PARAM_BUFFERS_size,    SPA_POD_Int(port->current_format->frame_size),
+			SPA_PARAM_BUFFERS_stride,  SPA_POD_Int(port->current_format->stride));
 		break;
 	}
 	case SPA_PARAM_Meta:

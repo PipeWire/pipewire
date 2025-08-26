@@ -277,6 +277,9 @@ static int add_port_config(struct filter *impl, struct stream *stream,
 	const char *group;
 	uint32_t start = 0;
 
+	if (stream->convert == NULL)
+		return 0;
+
 	group = pw_properties_get(stream->props, PW_KEY_PORT_GROUP);
 
 	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 4096);

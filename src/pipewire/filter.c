@@ -432,7 +432,7 @@ static struct port *alloc_port(struct filter *filter, struct stream *stream, uin
 {
 	struct port *p;
 
-	p = calloc(1, sizeof(struct port) + user_data_size);
+	p = calloc(1, sizeof(struct port));
 	if (p == NULL)
 		return NULL;
 	p->filter = filter;
@@ -1572,10 +1572,9 @@ static int impl_port_reuse_buffer(void *object, uint32_t port_id, uint32_t buffe
 
 	if ((port = get_port(impl, SPA_DIRECTION_OUTPUT, port_id)) == NULL)
 		return -EINVAL;
-	if (buffer_id >= port->n_buffers)
-		return -EINVAL;
-
 	stream = port->stream;
+	if (buffer_id >= stream->n_buffers)
+		return -EINVAL;
 
 	pw_log_trace("%p: recycle buffer %d", impl, buffer_id);
 

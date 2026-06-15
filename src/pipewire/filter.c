@@ -287,7 +287,7 @@ static int add_port_config(struct filter *impl, struct stream *stream,
 			SPA_TYPE_OBJECT_ParamPortConfig, config_id,
 			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(stream->direction),
 			SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(group),
-			SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(format));
+			SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format));
 
 	if (spa_node_enum_params_sync(stream->convert, config_id, &start, f1, &param, &b.b) > 0)
 		add_param(impl, stream, config_id, 0, param);

@@ -938,6 +938,17 @@ struct spa_bt_backend *backend_hsphfpd_new(struct spa_bt_monitor *monitor,
 #define backend_hsphfpd_new	dummy_backend_new
 #endif
 
+#ifdef HAVE_BLUEZ_5_BACKEND_BLUEZ_TELEPHONY
+struct spa_bt_backend *backend_bluez_telephony_new(struct spa_bt_monitor *monitor,
+		void *dbus_connection,
+		const struct spa_dict *info,
+		const struct spa_bt_quirks *quirks,
+		const struct spa_support *support,
+		uint32_t n_support);
+#else
+#define backend_bluez_telephony_new	dummy_backend_new
+#endif
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif

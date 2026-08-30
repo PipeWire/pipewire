@@ -121,6 +121,10 @@ option('bluez5-backend-hsphfpd',
        description: 'Enable hsphfpd backend in bluez5 spa plugin (no dependency on hsphfpd)',
        type: 'feature',
        value: 'enabled')
+option('bluez5-backend-bluez-telephony',
+       description: 'Enable BlueZ Media1 telephony HFP audio backend in bluez5 spa plugin (requires a BlueZ build exposing org.bluez.Telephony1/MediaEndpoint1 HFP audio seps)',
+       type: 'feature',
+       value: 'enabled')
 option('bluez5-codec-aptx',
         description: 'Enable AptX Qualcomm open source codec implementation',
         type: 'feature',

@@ -54,6 +54,7 @@ enum backend_selection {
 	BACKEND_HSPHFPD = 0,
 	BACKEND_OFONO = 1,
 	BACKEND_NATIVE = 2,
+	BACKEND_BLUEZ_TELEPHONY = 3,
 	BACKEND_NUM,
 };
 
@@ -959,6 +960,7 @@ exit_send:
 static void append_basic_variant_dict_entry(DBusMessageIter *dict, const char* key, int variant_type_int, const char* variant_type_str, void* variant);
 static void append_basic_array_variant_dict_entry(DBusMessageIter *dict, const char* key, const char* variant_type_str, const char* array_type_str, int array_type_int, void* data, int data_size);
 static struct spa_bt_remote_endpoint *remote_endpoint_find(struct spa_bt_monitor *monitor, const char *path);
+static void reselect_backend(struct spa_bt_monitor *monitor, bool silent);
 
 static bool check_iter_signature(DBusMessageIter *it, const char *sig)
 {
@@ -1743,6 +1745,13 @@ static int adapter_media_update_props(struct spa_bt_adapter *adapter,
 					adapter->tx_timestamping_supported = true;
 					spa_log_info(monitor->log, "Adapter %s: TX timestamping supported",
 							adapter->path);
+				} else if (spa_streq(feature, "hfp-hf") &&
+						monitor->backends[BACKEND_BLUEZ_TELEPHONY] &&
+						!monitor->backends[BACKEND_BLUEZ_TELEPHONY]->available) {
+					spa_log_info(monitor->log, "Adapter %s: BlueZ HFP-HF supported",
+							adapter->path);
+					monitor->backends[BACKEND_BLUEZ_TELEPHONY]->available = true;
+					reselect_backend(monitor, true);
 				}
 
 				dbus_message_iter_next(&iter);
@@ -7031,6 +7040,8 @@ static DBusHandlerResult filter_cb(DBusConnection *bus, DBusMessage *m, void *us
 
 				if (monitor->backends[BACKEND_NATIVE])
 					monitor->backends[BACKEND_NATIVE]->available = false;
+				if (monitor->backends[BACKEND_BLUEZ_TELEPHONY])
+					monitor->backends[BACKEND_BLUEZ_TELEPHONY]->available = false;
 
 				reselect_backend(monitor, true);
 			}
@@ -7978,6 +7989,8 @@ impl_init(const struct spa_handle_factory *factory,
 				this->backend_selection = BACKEND_HSPHFPD;
 			else if (spa_streq(str, "native"))
 				this->backend_selection = BACKEND_NATIVE;
+			else if (spa_streq(str, "bluez-telephony"))
+				this->backend_selection = BACKEND_BLUEZ_TELEPHONY;
 		}
 
 		if ((str = spa_dict_lookup(info, "bluez5.dummy-avrcp-player")) != NULL)
@@ -7992,6 +8005,7 @@ impl_init(const struct spa_handle_factory *factory,
 	this->backends[BACKEND_NATIVE] = backend_native_new(this, this->conn, info, this->quirks, support, n_support);
 	this->backends[BACKEND_OFONO] = backend_ofono_new(this, this->conn, info, this->quirks, support, n_support);
 	this->backends[BACKEND_HSPHFPD] = backend_hsphfpd_new(this, this->conn, info, this->quirks, support, n_support);
+	this->backends[BACKEND_BLUEZ_TELEPHONY] = backend_bluez_telephony_new(this, this->conn, info, this->quirks, support, n_support);
 
 	spa_list_append(&monitor_list, &this->link);
 

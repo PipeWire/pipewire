@@ -8,6 +8,7 @@ cdata.set('HAVE_BLUEZ_5_BACKEND_HFP_NATIVE', get_option('bluez5-backend-hfp-nati
 cdata.set('HAVE_BLUEZ_5_BACKEND_NATIVE_MM', get_option('bluez5-backend-native-mm').allowed())
 cdata.set('HAVE_BLUEZ_5_BACKEND_OFONO', get_option('bluez5-backend-ofono').allowed())
 cdata.set('HAVE_BLUEZ_5_BACKEND_HSPHFPD', get_option('bluez5-backend-hsphfpd').allowed())
+cdata.set('HAVE_BLUEZ_5_BACKEND_BLUEZ_TELEPHONY', get_option('bluez5-backend-bluez-telephony').allowed())
 cdata.set('HAVE_BLUEZ_5_HCI', dependency('bluez', version: '< 6', required: false).found())
 
 bluez5_sources = [
@@ -63,6 +64,13 @@ endif
 
 if get_option('bluez5-backend-hsphfpd').allowed()
   bluez5_sources += ['backend-hsphfpd.c']
+endif
+
+if get_option('bluez5-backend-bluez-telephony').allowed()
+  if libusb_dep.found()
+    bluez5_deps += libusb_dep
+  endif
+  bluez5_sources += ['backend-bluez-telephony.c']
 endif
 
 if get_option('bluez5-codec-lc3').allowed() and lc3_dep.found()

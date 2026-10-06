@@ -2239,6 +2239,28 @@ const struct pw_properties *pw_filter_get_properties(struct pw_filter *filter, v
 	return NULL;
 }
 
+static int update_stream_properties(struct pw_filter *filter, struct stream *stream)
+{
+	char name[1024], *value;
+	FILE *f;
+	size_t size;
+
+	spa_scnprintf(name, sizeof(name), "stream.props.%d", stream->id);
+
+	if ((f = open_memstream(&value, &size)) == NULL)
+		return -errno;
+
+	pw_properties_serialize_dict(f, &stream->props->dict,
+			PW_PROPERTIES_FLAG_ENCLOSE | PW_PROPERTIES_FLAG_SIMPLE);
+
+	if (fclose(f) != 0)
+		value = NULL;
+
+	return pw_filter_update_properties(filter, NULL,
+			&SPA_DICT_ITEMS(
+				SPA_DICT_ITEM(name, value)));
+}
+
 SPA_EXPORT
 int pw_filter_update_properties(struct pw_filter *filter, void *port_data, const struct spa_dict *dict)
 {
@@ -2254,16 +2276,19 @@ int pw_filter_update_properties(struct pw_filter *filter, void *port_data, const
 		if (changed > 0) {
 			stream->info.change_mask |= SPA_PORT_CHANGE_MASK_PROPS;
 			emit_stream_info(impl, stream, false);
+
+			update_stream_properties(filter, stream);
 		}
 	} else {
 		struct match match;
 
 		changed = pw_properties_update(filter->properties, dict);
 
-		match = MATCH_INIT(filter);
-		pw_context_conf_section_match_rules(impl->context, "filter.rules",
-			&filter->properties->dict, execute_match, &match);
-
+		if (changed > 0) {
+			match = MATCH_INIT(filter);
+			pw_context_conf_section_match_rules(impl->context, "filter.rules",
+				&filter->properties->dict, execute_match, &match);
+		}
 		impl->info.props = &filter->properties->dict;
 		if (changed > 0 || match.count > 0) {
 			impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PROPS;
@@ -2657,7 +2682,7 @@ void *pw_filter_add_port(struct pw_filter *filter,
 		goto error_cleanup;
 
 	if (pw_properties_get(props, PW_KEY_PORT_GROUP) == NULL)
-		pw_properties_setf(props, PW_KEY_PORT_GROUP, "stream.%u", s->id);
+		pw_properties_setf(props, PW_KEY_PORT_GROUP, "%u", s->id);
 
 	s->props = props;
 	s->flags = flags;
@@ -2715,6 +2740,8 @@ void *pw_filter_add_port(struct pw_filter *filter,
 		s->hnd_convert = pw_context_load_spa_handle(impl->context,
 			SPA_NAME_AUDIO_CONVERT, &props->dict);
 
+		pw_properties_set(props, "clock.quantum-limit", NULL);
+
 		if (s->hnd_convert == NULL)
 			goto error_free;
 
@@ -2736,6 +2763,8 @@ void *pw_filter_add_port(struct pw_filter *filter,
 	/* then override with user provided if any */
 	if (update_params(impl, s, SPA_ID_INVALID, params, n_params) < 0)
 		goto error_free;
+
+	update_stream_properties(filter, s);
 
 	emit_stream_info(impl, s, true);
 	emit_node_info(impl, false);

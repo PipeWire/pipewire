@@ -161,9 +161,11 @@ extern "C" {
 								  *  is active. Can be an array of sync names. */
 #define PW_KEY_NODE_SYNC		"node.sync"		/**< if the sync-group is active or not */
 #define PW_KEY_NODE_TRANSPORT		"node.transport"	/**< if the transport is active or not */
-#define PW_KEY_NODE_EXCLUSIVE		"node.exclusive"	/**< node wants exclusive access to resources */
-#define PW_KEY_NODE_AUTOCONNECT		"node.autoconnect"	/**< node wants to be automatically connected
-								  *  to a compatible node */
+
+#define PW_KEY_NODE_EXCLUSIVE		"node.exclusive"	/**< all streams of the node want exclusive access
+								  *  to resources */
+#define PW_KEY_NODE_AUTOCONNECT		"node.autoconnect"	/**< all streams of the node want to be automatically
+								  *  connected to compatible streams */
 #define PW_KEY_NODE_LATENCY		"node.latency"		/**< the requested latency of the node as
 								  *  a fraction. Ex: 128/48000 */
 #define PW_KEY_NODE_MAX_LATENCY		"node.max-latency"	/**< the maximum supported latency of the
@@ -208,8 +210,6 @@ extern "C" {
 #define PW_KEY_NODE_ASYNC		"node.async"		/**< the node wants async scheduling */
 #define PW_KEY_NODE_LOOP_NAME		"node.loop.name"	/**< the loop name fnmatch pattern to run in */
 #define PW_KEY_NODE_LOOP_CLASS		"node.loop.class"	/**< the loop class fnmatch pattern to run in */
-#define PW_KEY_NODE_STREAM		"node.stream"		/**< node is a stream, the server side should
-								  *  add a converter */
 #define PW_KEY_NODE_VIRTUAL		"node.virtual"		/**< the node is some sort of virtual
 								  *  object */
 #define PW_KEY_NODE_PASSIVE		"node.passive"		/**< indicate that a node wants passive links
@@ -233,6 +233,7 @@ extern "C" {
 									  *  playback or disable the prefix
 									  *  completely if an empty string
 									  *  is provided */
+
 #define PW_KEY_NODE_PHYSICAL		"node.physical"		/**< ports from the node are physical */
 #define PW_KEY_NODE_TERMINAL		"node.terminal"		/**< ports from the node are terminal */
 
@@ -339,6 +340,7 @@ extern "C" {
 #define PW_KEY_FACTORY_TYPE_VERSION	"factory.type.version"	/**< the version of the type created by a factory */
 
 /** Stream properties */
+#define PW_KEY_STREAM_PROPS_PREFIX	"stream.props."		/**< prefix of stream specific properties on a node */
 #define PW_KEY_STREAM_IS_LIVE		"stream.is-live"	/**< Indicates that the stream is live. */
 #define PW_KEY_STREAM_LATENCY_MIN	"stream.latency.min"	/**< The minimum latency of the stream. */
 #define PW_KEY_STREAM_LATENCY_MAX	"stream.latency.max"	/**< The maximum latency of the stream */
@@ -351,6 +353,18 @@ extern "C" {
 #define PW_KEY_STREAM_DONT_REMIX	"stream.dont-remix"	/**< don't remix channels */
 #define PW_KEY_STREAM_CAPTURE_SINK	"stream.capture.sink"	/**< Try to capture the sink output instead of
 								  *  source output */
+#define PW_KEY_STREAM_EXCLUSIVE		"stream.exclusive"	/**< stream wants exclusive access to resources */
+#define PW_KEY_STREAM_AUTOCONNECT	"stream.autoconnect"	/**< stream wants to be automatically connected
+								  *  to a compatible stream */
+
+#define PW_KEY_STREAM_CHANNELNAMES	"stream.channel-names"	/**< names of streams's
+								  *  channels (unrelated to positions) */
+#define PW_KEY_STREAM_DEVICE_PORT_NAME_PREFIX	\
+					"stream.device-port-name-prefix" /**< override port name prefix for
+									  *  device ports, like capture and
+									  *  playback or disable the prefix
+									  *  completely if an empty string
+									  *  is provided */
 
 /** Media */
 #define PW_KEY_MEDIA_TYPE		"media.type"		/**< Media type, one of
@@ -402,10 +416,12 @@ extern "C" {
 #  define PW_KEY_PRIORITY_MASTER	"priority.master"	/**< deprecated, use priority.driver */
 #  define PW_KEY_NODE_TARGET		"node.target"		/**< deprecated since 0.3.64, use target.object. */
 #  define PW_KEY_LOOP_RETRY_TIMEOUT	"loop.retry-timeout"	/**< deprecated since 1.3.0 */
+#  define PW_KEY_NODE_STREAM		"node.stream"		/**< deprecated since 1.7.0 */
 # else
 #  define PW_KEY_PRIORITY_MASTER	PW_DEPRECATED("priority.master")
 #  define PW_KEY_NODE_TARGET		PW_DEPRECATED("node.target")
 #  define PW_KEY_LOOP_RETRY_TIMEOUT	PW_DEPRECATED("loop.retry-timeout")
+#  define PW_KEY_NODE_STREAM		PW_DEPRECATED("node.stream")
 # endif /* PW_ENABLE_DEPRECATED */
 #endif /* PW_REMOVE_DEPRECATED */
 

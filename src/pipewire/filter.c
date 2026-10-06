@@ -23,6 +23,7 @@
 #include <spa/pod/filter.h>
 #include <spa/pod/dynamic.h>
 #include <spa/debug/types.h>
+#include <spa/debug/pod.h>
 #include <spa/support/cpu.h>
 
 #include "pipewire/pipewire.h"
@@ -376,7 +377,7 @@ static void clear_params(struct filter *impl, struct stream *stream, uint32_t id
 	bool found = false;
 	int i, idx;
 
-	pw_log_info("%p %s", stream, spa_debug_type_find_name(spa_type_param, id));
+	pw_log_debug("%p %s", stream, spa_debug_type_find_name(spa_type_param, id));
 
 	if (stream)
 		param_list = &stream->param_list;
@@ -560,7 +561,7 @@ static int enum_params(struct filter *d, struct stream *s, int seq,
 	spa_return_val_if_fail(num != 0, -EINVAL);
 
 	result.id = id;
-	result.next = 0;
+	result.next = start & 0xff000000;
 
 	if (s != NULL) {
 		param_list = &s->param_list;
@@ -569,7 +570,7 @@ static int enum_params(struct filter *d, struct stream *s, int seq,
 		param_list = &d->param_list;
 	}
 
-	pw_log_info("%p: %p param id %d (%s) start:%d num:%d", d, param_list, id,
+	pw_log_debug("%p: %p param id %d (%s) start:%d num:%d", d, param_list, id,
 			spa_debug_type_find_name(spa_type_param, id),
 			start, num);
 
@@ -603,23 +604,45 @@ static int streams_enum_params(struct filter *impl, int seq, uint32_t id, uint32
 		const struct spa_pod *filter)
 {
 	struct stream *s;
-	int count;
+	int total = 0, count = 0;
 
 	spa_list_for_each(s, &impl->stream_list, link) {
 		if (num == 0)
 			break;
 		if (s->id != ((start >> 16) & 0xff))
 			continue;
-		count = enum_params(impl, s, seq, id, start & 0xffff, num, filter);
-		if (count < 0)
-			return count;
+
+again:
+		if (start < 0x10000000) {
+			count = s->convert == NULL ? 0 :
+				spa_node_enum_params(s->convert, seq, id, start & 0xffff, num, filter);
+			if (count <= 0) {
+				start = (start & ~0xffff) + 0x10000000;
+				goto again;
+			}
+		} else if (start < 0x20000000) {
+			count = enum_params(impl, s, seq, id, start, num, filter);
+			if (count <= 0) {
+				start = (start & ~0xffff) + 0x10000000;
+				goto again;
+			}
+		} else if (start < 0x30000000) {
+			break;
+		} else
+			return 0;
+
+		total += count;
+
 		if ((uint32_t)count >= num)
 			break;
+
 		num -= count;
-		start += count;
-		start += 0x10000;
+		start = (start & ~0xffff) + 0x10000;
 	}
-	return 0;
+	if (start < 0x30000000) {
+		total = enum_params(impl, NULL, seq, id, start, num, filter);
+	}
+	return total;
 }
 
 static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, uint32_t num,
@@ -633,9 +656,9 @@ static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, 
 	case SPA_PARAM_EnumPortConfig:
 	case SPA_PARAM_PortConfig:
 	case SPA_PARAM_Tag:
-		return streams_enum_params(impl, seq, id, start, num, filter);
 	case SPA_PARAM_PropInfo:
 	case SPA_PARAM_Props:
+		return streams_enum_params(impl, seq, id, start, num, filter);
 	case SPA_PARAM_ProcessLatency:
 		return enum_params(impl, NULL, seq, id, start, num, filter);
 	default:
@@ -677,6 +700,7 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struc
 			return -EINVAL;
 		break;
 	}
+
 
 	stream = find_stream(impl, group);
 	if (stream != NULL && stream->convert) {

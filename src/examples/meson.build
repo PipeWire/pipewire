@@ -8,6 +8,7 @@ examples = [
   'audio-dsp-filter',
   'audio-dsp-sink',
   'audio-dsp-sink2',
+  'audio-duplex-filter',
   'audio-capture',
   'video-play',
   'video-src',

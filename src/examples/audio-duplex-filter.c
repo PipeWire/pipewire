@@ -42,8 +42,6 @@
 
 #define DEFAULT_CHANNELS	2
 #define DEFAULT_RATE		44100
-#define DEFAULT_FREQ		440
-#define DEFAULT_VOLUME		0.7f
 
 struct data;
 

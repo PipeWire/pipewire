@@ -146,6 +146,7 @@ int main(int argc, char *argv[])
 				PW_KEY_MEDIA_CATEGORY, "Duplex",
 				PW_KEY_MEDIA_ROLE, "Music",
 				PW_KEY_NODE_AUTOCONNECT, "true",
+				PW_KEY_NODE_RATE, "1/"SPA_STRINGIFY(DEFAULT_RATE),
 				NULL),
 			&filter_events,
 			&data);

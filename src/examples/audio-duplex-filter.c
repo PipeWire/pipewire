@@ -145,6 +145,7 @@ int main(int argc, char *argv[])
 				PW_KEY_MEDIA_TYPE, "Audio",
 				PW_KEY_MEDIA_CATEGORY, "Duplex",
 				PW_KEY_MEDIA_ROLE, "Music",
+				PW_KEY_NODE_AUTOCONNECT, "true",
 				NULL),
 			&filter_events,
 			&data);
@@ -160,7 +161,8 @@ int main(int argc, char *argv[])
 	/* make an audio stream input port */
 	data.in_stream = pw_filter_add_port(data.filter,
 				PW_DIRECTION_INPUT,
-				PW_FILTER_PORT_FLAG_MAP_BUFFERS,
+				PW_FILTER_PORT_FLAG_MAP_BUFFERS |
+				PW_FILTER_PORT_FLAG_AUTOCONNECT,
 				sizeof(struct stream),
 				pw_properties_new(
 					PW_KEY_MEDIA_CLASS, "Audio/Sink",
@@ -170,7 +172,8 @@ int main(int argc, char *argv[])
 	/* make an audio stream output port */
 	data.out_stream = pw_filter_add_port(data.filter,
 				PW_DIRECTION_OUTPUT,
-				PW_FILTER_PORT_FLAG_MAP_BUFFERS,
+				PW_FILTER_PORT_FLAG_MAP_BUFFERS |
+				PW_FILTER_PORT_FLAG_AUTOCONNECT,
 				sizeof(struct stream),
 				pw_properties_new(
 					PW_KEY_MEDIA_CLASS, "Audio/Source",

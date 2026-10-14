@@ -351,6 +351,8 @@ extern "C" {
 								  *  ports (since 0.3.71).
 								  */
 #define PW_KEY_STREAM_DONT_REMIX	"stream.dont-remix"	/**< don't remix channels */
+#define PW_KEY_STREAM_DONT_RECONNECT	"stream.dont-reconnect"	/**< don't reconnect this stream when the target
+								  *  disappears */
 #define PW_KEY_STREAM_CAPTURE_SINK	"stream.capture.sink"	/**< Try to capture the sink output instead of
 								  *  source output */
 #define PW_KEY_STREAM_EXCLUSIVE		"stream.exclusive"	/**< stream wants exclusive access to resources */

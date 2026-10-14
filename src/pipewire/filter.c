@@ -2735,6 +2735,25 @@ void *pw_filter_add_port(struct pw_filter *filter,
 	if (pw_properties_get(props, PW_KEY_PORT_GROUP) == NULL)
 		pw_properties_setf(props, PW_KEY_PORT_GROUP, "%u", s->id);
 
+	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_AUTOCONNECT))
+		if (pw_properties_get(props, PW_KEY_STREAM_AUTOCONNECT) == NULL)
+			pw_properties_set(props, PW_KEY_STREAM_AUTOCONNECT, "true");
+	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_DONT_REMIX))
+		if (pw_properties_get(props, PW_KEY_STREAM_DONT_REMIX) == NULL)
+			pw_properties_set(props, PW_KEY_STREAM_DONT_REMIX, "true");
+	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_DONT_RECONNECT))
+		if (pw_properties_get(props, PW_KEY_STREAM_DONT_RECONNECT) == NULL)
+			pw_properties_set(props, PW_KEY_STREAM_DONT_RECONNECT, "true");
+	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_MONITOR))
+		if (pw_properties_get(props, PW_KEY_STREAM_MONITOR) == NULL)
+			pw_properties_set(props, PW_KEY_STREAM_MONITOR, "true");
+	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_CAPTURE_SINK))
+		if (pw_properties_get(props, PW_KEY_STREAM_CAPTURE_SINK) == NULL)
+			pw_properties_set(props, PW_KEY_STREAM_CAPTURE_SINK, "true");
+	if (SPA_FLAG_IS_SET(flags, PW_FILTER_PORT_FLAG_EXCLUSIVE))
+		if (pw_properties_get(props, PW_KEY_STREAM_EXCLUSIVE) == NULL)
+			pw_properties_set(props, PW_KEY_STREAM_EXCLUSIVE, "true");
+
 	s->props = props;
 	s->flags = flags;
 

@@ -130,6 +130,13 @@ enum pw_filter_port_flags {
 	PW_FILTER_PORT_FLAG_ALLOC_BUFFERS	= (1 << 1),	/**< the application will allocate buffer
 								  *  memory. In the add_buffer event, the
 								  *  data of the buffer should be set */
+	PW_FILTER_PORT_FLAG_AUTOCONNECT		= (1 << 2),	/**< try to automatically connect
+								  *  this stream */
+	PW_FILTER_PORT_FLAG_DONT_REMIX		= (1 << 3),	/**< don't remix channels */
+	PW_FILTER_PORT_FLAG_DONT_RECONNECT	= (1 << 4),	/**< don't reconnect this stream */
+	PW_FILTER_PORT_FLAG_MONITOR		= (1 << 5),	/**< monitoring the signal */
+	PW_FILTER_PORT_FLAG_CAPTURE_SINK	= (1 << 6),	/**< try to capture sink outpurtr */
+	PW_FILTER_PORT_FLAG_EXCLUSIVE		= (1 << 7),	/**< try to get exclusive access to resources */
 };
 
 /** Create a new unconnected \ref pw_filter

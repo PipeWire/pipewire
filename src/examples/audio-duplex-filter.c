@@ -74,11 +74,11 @@ static void on_process(void *userdata, struct spa_io_position *position)
 	uint8_t *inp, *outp;
 
 	if ((inb = pw_filter_dequeue_buffer(data->in_stream)) == NULL) {
-		pw_log_warn("out of buffers: %m");
+		pw_log_warn("out of input buffers: %m");
 		return;
 	}
 	if ((outb = pw_filter_dequeue_buffer(data->out_stream)) == NULL) {
-		pw_log_warn("out of buffers: %m");
+		pw_log_warn("out of output buffers: %m");
 		return;
 	}
 

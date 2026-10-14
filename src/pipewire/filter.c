@@ -2833,6 +2833,11 @@ void *pw_filter_add_port(struct pw_filter *filter,
 					direction == PW_DIRECTION_INPUT ? "Input" : "Output");
 		}
 
+		if (pw_properties_get(props, "resample.prefill") == NULL)
+	                pw_properties_set(props, "resample.prefill", "true");
+
+                pw_properties_set(props, "convert.direction",
+				direction == SPA_DIRECTION_INPUT ? "output" : "input");
 		pw_properties_setf(props, "clock.quantum-limit", "%u",
 			impl->context->settings.clock_quantum_limit);
 

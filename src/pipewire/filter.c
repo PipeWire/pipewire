@@ -2803,6 +2803,11 @@ void *pw_filter_add_port(struct pw_filter *filter,
 		void *iface;
 		int res;
 
+		if (((str = pw_properties_get(props, PW_KEY_MEDIA_CLASS)) == NULL)) {
+			pw_properties_setf(props, PW_KEY_MEDIA_CLASS, "Stream/%s/Audio",
+					direction == PW_DIRECTION_INPUT ? "Input" : "Output");
+		}
+
 		pw_properties_setf(props, "clock.quantum-limit", "%u",
 			impl->context->settings.clock_quantum_limit);
 

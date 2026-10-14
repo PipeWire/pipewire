@@ -928,7 +928,7 @@ static int negotiate_format(struct filter *impl, struct stream *s)
 	struct spa_pod_builder b = { 0 };
 	int res;
 
-	pw_log_debug("%p: have_format:%d", impl, s->have_format);
+	pw_log_debug("%p: %p: have_format:%d", impl, s, s->have_format);
 
 	if (s->have_format)
 		return 0;
@@ -1154,7 +1154,7 @@ static int impl_port_set_io(void *object, enum spa_direction direction, uint32_t
 	struct stream *stream;
 	int res;
 
-	pw_log_debug("%p: id:%d (%s) %p %zd", impl, id,
+	pw_log_debug("%p: port %d:%d id:%d (%s) %p %zd", impl, direction, port_id, id,
 			spa_debug_type_find_name(spa_type_io, id), data, size);
 
 	if ((port = get_port(impl, direction, port_id)) == NULL)
@@ -2682,6 +2682,9 @@ static void convert_port_event(void *data, enum spa_direction direction, uint32_
 	struct stream *s = data;
 	struct filter *impl = s->filter;
 	struct port *p;
+
+	if (direction != s->direction && port == 0)
+		return;
 
 	p = get_convert_port(impl, s, direction, port);
 

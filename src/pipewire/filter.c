@@ -278,8 +278,6 @@ static int add_param(struct filter *impl, struct stream *stream,
 	if (param == NULL || !spa_pod_object_has_props((struct spa_pod_object*)param))
 		return 0;
 
-	pw_log_pod(SPA_LOG_LEVEL_INFO, param);
-
 	if (id == SPA_ID_INVALID)
 		id = SPA_POD_OBJECT_ID(param);
 
@@ -310,8 +308,10 @@ static int add_param(struct filter *impl, struct stream *stream,
 	    stream->direction == SPA_DIRECTION_INPUT)
 		fix_datatype(p->param);
 
-	pw_log_info("%p: stream %p param %p id %d (%s)", impl, stream, p, id,
+	pw_log_debug("%p: stream %p param %p id %d (%s)", impl, stream, p, id,
 			spa_debug_type_find_name(spa_type_param, id));
+
+	pw_log_pod(SPA_LOG_LEVEL_DEBUG, p->param);
 
 	if (stream != NULL) {
 		spa_list_append(&stream->param_list, &p->link);

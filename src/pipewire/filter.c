@@ -2624,14 +2624,36 @@ static void add_control_dsp_stream_params(struct filter *impl, struct stream *st
 			spa_pod_builder_pop(&b, &f[0]));
 }
 
+static void recalc_flags(struct filter *impl, uint64_t flags)
+{
+	struct stream *s;
+	bool old, need_configure = false;
+
+	old = SPA_FLAG_IS_SET(impl->info.flags, SPA_NODE_FLAG_NEED_CONFIGURE);
+
+	spa_list_for_each(s, &impl->stream_list, link) {
+		if (s->convert_flags & SPA_NODE_FLAG_NEED_CONFIGURE) {
+			need_configure = true;
+			break;
+		}
+	}
+	if (old != need_configure) {
+		SPA_FLAG_UPDATE(impl->info.flags,
+				SPA_NODE_FLAG_NEED_CONFIGURE, need_configure);
+		impl->info.change_mask |= SPA_NODE_CHANGE_MASK_FLAGS;
+	}
+}
+
 static void convert_event(void *data, const struct spa_node_info *info)
 {
 	struct stream *s = data;
 	struct filter *impl = s->filter;
 	uint32_t i;
 
-        if (info->change_mask & SPA_NODE_CHANGE_MASK_FLAGS)
+        if (info->change_mask & SPA_NODE_CHANGE_MASK_FLAGS) {
 		s->convert_flags = info->flags;
+		recalc_flags(impl, SPA_NODE_FLAG_NEED_CONFIGURE);
+	}
         if (info->change_mask & SPA_NODE_CHANGE_MASK_PROPS) {
 		if (info->props)
 			pw_properties_update(s->props, info->props);

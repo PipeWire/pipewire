@@ -78,6 +78,7 @@ struct port {
 
 	uint32_t id;
 	uint32_t convert_id;
+	enum spa_direction direction;
 };
 
 struct stream {
@@ -401,7 +402,8 @@ static void clear_params(struct filter *impl, struct stream *stream, uint32_t id
 	}
 }
 
-static struct port *alloc_port(struct filter *filter, struct stream *stream, uint32_t id)
+static struct port *alloc_port(struct filter *filter, struct stream *stream,
+		enum spa_direction direction, uint32_t id)
 {
 	struct port *p;
 
@@ -410,8 +412,9 @@ static struct port *alloc_port(struct filter *filter, struct stream *stream, uin
 		return NULL;
 	p->filter = filter;
 	p->stream = stream;
+	p->direction = direction;
 	spa_list_append(&stream->port_list, &p->link);
-	p->id = pw_map_insert_new(&filter->ports[stream->direction], p);
+	p->id = pw_map_insert_new(&filter->ports[p->direction], p);
 	p->convert_id = id;
 	return p;
 }
@@ -423,21 +426,21 @@ static inline struct port *get_port(struct filter *filter, enum spa_direction di
 	return pw_map_lookup(&filter->ports[direction], port_id);
 }
 
-static inline struct port *get_convert_port(struct filter *filter, struct stream *s, uint32_t id)
+static inline struct port *get_convert_port(struct filter *filter, struct stream *s,
+		enum spa_direction direction, uint32_t id)
 {
 	struct port *p;
 	spa_list_for_each(p, &s->port_list, link)
-		if (p->convert_id == id)
+		if (p->convert_id == id && p->direction == direction)
 			return p;
 	return NULL;
 }
 
 static inline void free_port(struct filter *filter, struct port *port)
 {
-	struct stream *s = port->stream;
 	spa_list_remove(&port->link);
-	spa_node_emit_port_info(&filter->hooks, s->direction, port->id, NULL);
-	pw_map_remove(&filter->ports[s->direction], port->id);
+	spa_node_emit_port_info(&filter->hooks, port->direction, port->id, NULL);
+	pw_map_remove(&filter->ports[port->direction], port->id);
 	free(port);
 }
 
@@ -1082,7 +1085,7 @@ static void emit_stream_info(struct filter *d, struct stream *s, bool full)
 			}
 		}
 		spa_list_for_each(p, &s->port_list, link)
-			spa_node_emit_port_info(&d->hooks, s->direction, p->id, &s->info);
+			spa_node_emit_port_info(&d->hooks, p->direction, p->id, &s->info);
 	}
 	s->info.change_mask = old;
 }
@@ -2680,13 +2683,13 @@ static void convert_port_event(void *data, enum spa_direction direction, uint32_
 	struct filter *impl = s->filter;
 	struct port *p;
 
-	p = get_convert_port(impl, s, port);
+	p = get_convert_port(impl, s, direction, port);
 
 	if (info) {
 		if (p == NULL)
-			p = alloc_port(impl, s, port);
+			p = alloc_port(impl, s, direction, port);
 		if (p != NULL)
-			spa_node_emit_port_info(&impl->hooks, s->direction, p->id, info);
+			spa_node_emit_port_info(&impl->hooks, p->direction, p->id, info);
 	} else {
 		if (p != NULL)
 			free_port(impl, p);
@@ -2776,7 +2779,7 @@ void *pw_filter_add_port(struct pw_filter *filter,
 		else
 			goto error_free;
 
-		alloc_port(impl, s, 0);
+		alloc_port(impl, s, direction, 0);
 	} else {
 		void *iface;
 		int res;

@@ -434,7 +434,7 @@ static void impl_native_reset (struct resample *r)
 		d->hist = d->n_taps - 1;
 	else
 		d->hist = d->n_taps / 2;
-	d->phase.value = 0;
+	d->phase = FLOAT_TO_FIXP(0.5f * d->out_rate);
 }
 
 static uint32_t impl_native_delay (struct resample *r)

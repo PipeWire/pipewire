@@ -596,12 +596,19 @@ static pa_alsa_profile *find_encoder_base_profile(pa_alsa_device *dev,
 static char *make_encoded_alsa_path(pa_card *impl, pa_alsa_device *dev)
 {
 	pa_alsa_ucm_device *ucm_device;
-	const char *card_id, *name, *suffix;
+	const char *card_id, *encoded_sink, *name, *suffix;
 	unsigned int number, hdmi_index;
 
 	if (dev->ucm_context == NULL ||
 	    (ucm_device = dev->ucm_context->ucm_device) == NULL)
 		return NULL;
+
+	/* Prefer the explicit UCM PlaybackEncodedPCM; synthesize an hdmi: path
+	 * only for UCM configurations that do not provide one. */
+	encoded_sink = pa_proplist_gets(ucm_device->proplist,
+			PA_ALSA_PROP_UCM_ENCODED_SINK);
+	if (encoded_sink != NULL && encoded_sink[0] != '\0')
+		return pa_xstrdup(encoded_sink);
 
 	name = pa_proplist_gets(ucm_device->proplist, PA_ALSA_PROP_UCM_NAME);
 	if (name == NULL || !pa_startswith(name, "HDMI"))

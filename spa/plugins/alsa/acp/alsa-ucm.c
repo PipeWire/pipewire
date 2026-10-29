@@ -92,6 +92,7 @@ static struct ucm_type types[] = {
 
 static struct ucm_items item[] = {
     {"PlaybackPCM", PA_ALSA_PROP_UCM_SINK},
+    {"PlaybackEncodedPCM", PA_ALSA_PROP_UCM_ENCODED_SINK},
     {"CapturePCM", PA_ALSA_PROP_UCM_SOURCE},
     {"PlaybackCTL", PA_ALSA_PROP_UCM_PLAYBACK_CTL_DEVICE},
     {"PlaybackVolume", PA_ALSA_PROP_UCM_PLAYBACK_VOLUME},

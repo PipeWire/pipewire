@@ -41,6 +41,9 @@ typedef void snd_use_case_mgr_t;
 /** For devices: Playback device name e.g PlaybackPCM */
 #define PA_ALSA_PROP_UCM_SINK                       "alsa.ucm.sink"
 
+/** For devices: Encoded playback device name e.g PlaybackEncodedPCM */
+#define PA_ALSA_PROP_UCM_ENCODED_SINK               "alsa.ucm.encoded-sink"
+
 /** For devices: Capture device name e.g CapturePCM*/
 #define PA_ALSA_PROP_UCM_SOURCE                     "alsa.ucm.source"
 

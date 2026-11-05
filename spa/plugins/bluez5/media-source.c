@@ -626,6 +626,7 @@ static int32_t decode_data(struct impl *this, uint8_t *src, uint32_t src_size,
 			 */
 			spa_log_debug(this->log, "%p: PLC drop %u sn:%u", this, this->plc_packets, seqnum);
 			this->plc_packets--;
+			this->seqnum = seqnum;
 			return 0;
 		}
 

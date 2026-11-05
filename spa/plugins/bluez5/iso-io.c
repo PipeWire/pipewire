@@ -48,6 +48,10 @@ struct clock_sync {
 	/** Reference monotonic time for streams in the group */
 	int64_t base_time;
 
+	/** Controller timestamp (us) and position of the last packet in the group */
+	uint32_t hw_time;
+	int64_t hw_pos;
+
 	/** Average error for current cycle */
 	int64_t avg_err;
 	unsigned int avg_num;
@@ -903,11 +907,11 @@ int32_t spa_bt_iso_io_get_source_target_latency(struct spa_bt_iso_io *this)
  * The HW timestamps on packets do not help with this, as they are in controller's clock
  * domain. They are only useful for aligning packets from different streams. They are also
  * optional in the specification and controllers don't necessarily implement them. They
- * are not used here.
+ * are used here only for that alignment, if present.
  *
  * Must be called from data thread.
  */
-int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *this, int64_t now)
+int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *this, int64_t now, uint32_t hw_time)
 {
 	struct stream *stream = SPA_CONTAINER_OF(this, struct stream, this);
 	struct group *group = stream->group;
@@ -924,6 +928,17 @@ int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *this, int64_t now)
 	}
 
 	stream->rx_pos++;
+
+	if (hw_time && sync->hw_time) {
+		/* Count the packets since the last one in the group and apply them to
+		 * the position, to keep streams in group aligned
+		 */
+		double packets = (int32_t)(hw_time - sync->hw_time) * SPA_NSEC_PER_USEC /
+				(double)group->duration_rx;
+
+		stream->rx_pos = sync->hw_pos + llround(packets);
+	}
+
 	t = sync->base_time + group->duration_rx * stream->rx_pos;
 	err = now - t;
 
@@ -934,7 +949,7 @@ int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *this, int64_t now)
 	}
 
 	spa_list_for_each(s, &group->streams, link) {
-		if (s == stream || !s->source_buf)
+		if (hw_time || s == stream || !s->source_buf)
 			continue;
 		if (SPA_ABS(now - s->source_buf->rx.nsec) < group->duration_rx / 2 &&
 				stream->rx_pos != s->rx_pos) {
@@ -952,6 +967,9 @@ int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *this, int64_t now)
 		spa_log_debug(group->log, "%p: ISO rx-resync group:%u fd:%d err:%"PRIi64,
 				group, group->id, stream->fd, err);
 	}
+
+	sync->hw_time = hw_time;
+	sync->hw_pos = stream->rx_pos;
 
 	sync->avg_err = (sync->avg_err * sync->avg_num + err) / (sync->avg_num + 1);
 	sync->avg_num++;

@@ -54,6 +54,6 @@ void spa_bt_iso_io_ready(struct spa_bt_iso_io *io);
 void spa_bt_iso_io_set_source_buffer(struct spa_bt_iso_io *io, struct spa_bt_decode_buffer *buffer);
 int32_t spa_bt_iso_io_get_source_target_latency(struct spa_bt_iso_io *io);
 void spa_bt_iso_io_check_rx_sync(struct spa_bt_iso_io *io, uint64_t position);
-int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *io, int64_t now);
+int64_t spa_bt_iso_io_recv(struct spa_bt_iso_io *io, int64_t now, uint32_t hw_time);
 
 #endif

@@ -996,7 +996,8 @@ static void card_profile_changed(void *data, uint32_t old_index, uint32_t new_in
 		for (i = 0; i < op->n_devices; i++) {
 			uint32_t index = op->devices[i]->index;
 			if (has_device(np, index) &&
-			    encodes_device(op, index) == encodes_device(np, index))
+			    encodes_device(op, index) == encodes_device(np, index) &&
+			    (!encodes_device(op, index) || op->encoder == np->encoder))
 				continue;
 			spa_device_emit_object_info(&this->hooks, index, NULL);
 		}

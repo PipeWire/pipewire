@@ -553,11 +553,29 @@ static bool port_is_hdmi(const pa_alsa_device *dev,
 static const struct acp_encoder encoder_codecs[] = {
 	{
 		.name = "ac3",
+		.description = N_("Digital Stereo (HDMI, PipeWire AC-3 Encoder) - %s"),
+		.layout = "stereo",
+		.position = "[ FL, FR ]",
+		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
+		.channels = 2,
+		.rate = 48000,
+	},
+	{
+		.name = "ac3",
 		.description = N_("Digital Surround 5.1 (HDMI, PipeWire AC-3 Encoder) - %s"),
 		.layout = "5.1",
 		.position = "[ FL, FR, FC, LFE, SL, SR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
 		.channels = 6,
+		.rate = 48000,
+	},
+	{
+		.name = "dts",
+		.description = N_("Digital Stereo (HDMI, PipeWire DTS Core Encoder) - %s"),
+		.layout = "stereo",
+		.position = "[ FL, FR ]",
+		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
+		.channels = 2,
 		.rate = 48000,
 	},
 	{
@@ -642,7 +660,8 @@ static void add_encoder_profile(pa_card *impl, pa_alsa_device *dev,
 	base = find_encoder_base_profile(dev, port);
 	if (base == NULL)
 		return;
-	name = pa_sprintf_malloc("%s-encoder:%s", encoder->name, port->name);
+	name = pa_sprintf_malloc("%s-encoder%s:%s", encoder->name,
+			encoder->channels == 2 ? "-stereo" : "", port->name);
 	if (pa_hashmap_get(impl->profiles, name) != NULL) {
 		pa_xfree(name);
 		return;
@@ -692,6 +711,22 @@ static void add_encoder_profile(pa_card *impl, pa_alsa_device *dev,
 	pa_hashmap_put(impl->profiles, ap->name, &ap->profile);
 }
 
+static bool has_encoder_layout_mapping(pa_card *impl, pa_device_port *port,
+		uint32_t channels)
+{
+	pa_alsa_device *candidate;
+	uint32_t idx;
+
+	PA_DYNARRAY_FOREACH(candidate, &impl->out.devices, idx) {
+		if (candidate->device.direction == ACP_DIRECTION_PLAYBACK &&
+		    candidate->mapping->channel_map.channels == channels &&
+		    pa_hashmap_get(candidate->ports, port->name) == port &&
+		    find_encoder_base_profile(candidate, port) != NULL)
+			return true;
+	}
+	return false;
+}
+
 static void add_encoder_profiles(pa_card *impl)
 {
 	pa_alsa_device *dev;
@@ -704,9 +739,13 @@ static void add_encoder_profiles(pa_card *impl)
 		PA_HASHMAP_FOREACH(port, dev->ports, state) {
 			if (!port_is_hdmi(dev, port))
 				continue;
-			for (i = 0; i < ACP_N_ELEMENTS(encoder_codecs); i++)
+			for (i = 0; i < ACP_N_ELEMENTS(encoder_codecs); i++) {
+				if (dev->mapping->channel_map.channels != encoder_codecs[i].channels &&
+				    has_encoder_layout_mapping(impl, port, encoder_codecs[i].channels))
+					continue;
 				add_encoder_profile(impl, dev, port,
 						&encoder_codecs[i]);
+			}
 		}
 	}
 }

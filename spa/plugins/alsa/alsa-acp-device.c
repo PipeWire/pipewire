@@ -25,6 +25,7 @@
 #include <spa/monitor/utils.h>
 #include <spa/monitor/event.h>
 #include <spa/param/param.h>
+#include <spa/param/audio/iec958-types.h>
 #include <spa/pod/filter.h>
 #include <spa/pod/parser.h>
 #include <spa/pod/dynamic.h>
@@ -167,19 +168,23 @@ static int replace_string(const char *str, const char *val, const char *rep,
 	return 0;
 }
 
-static int emit_node(struct impl *this, struct acp_device *dev)
+static int emit_node(struct impl *this, struct acp_card_profile *profile,
+		struct acp_device *dev)
 {
 	struct spa_dict_item *items;
 	const struct acp_dict_item *it;
 	uint32_t n_items, i;
-	char device_name[128], path[210], channels[16], ch[12], routes[16];
+	char device_name[128], path[210], channels[16], ch[12], routes[16], rate[16];
 	char card_index[16], card_name[64];
 	char positions[MAX_CHANNELS * 12];
 	char codecs[512];
 	struct spa_device_object_info info;
 	struct acp_card *card = this->card;
-	const char *stream, *card_id, *bus, *product;
+	const char *alsa_path, *stream, *card_id, *bus, *product;
 	struct spa_strbuf b;
+	const struct acp_encoder *encoder =
+			(profile->flags & ACP_PROFILE_ENCODER) &&
+			profile->encoder_device == dev ? profile->encoder : NULL;
 
 	info = SPA_DEVICE_OBJECT_INFO_INIT();
 	info.type = SPA_TYPE_INTERFACE_Node;
@@ -194,7 +199,7 @@ static int emit_node(struct impl *this, struct acp_device *dev)
 
 	info.change_mask = SPA_DEVICE_OBJECT_CHANGE_MASK_PROPS;
 
-	items = alloca((dev->props.n_items + 13) * sizeof(*items));
+	items = alloca((dev->props.n_items + 16) * sizeof(*items));
 	n_items = 0;
 
 	snprintf(card_index, sizeof(card_index), "%d", card->index);
@@ -202,11 +207,14 @@ static int emit_node(struct impl *this, struct acp_device *dev)
 	snprintf(card_name, sizeof(card_name), "%s", card_id ? card_id : card_index);
 
 	replace_string(dev->device_strings[0], "%f", card_index, device_name, sizeof(device_name));
+	alsa_path = encoder != NULL && profile->encoder_alsa_path != NULL ?
+			profile->encoder_alsa_path : device_name;
 
 	snprintf(path, sizeof(path), "alsa:acp:%s:%d:%s", card_name, dev->index, stream);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_OBJECT_PATH, path);
-	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PATH, device_name);
-	if (dev->flags & ACP_DEVICE_UCM_DEVICE)
+	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PATH, alsa_path);
+	if ((dev->flags & ACP_DEVICE_UCM_DEVICE) &&
+	    !(encoder != NULL && profile->encoder_alsa_path != NULL))
 		items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_OPEN_UCM, "true");
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PCM_CARD, card_index);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PCM_STREAM, stream);
@@ -215,19 +223,32 @@ static int emit_node(struct impl *this, struct acp_device *dev)
 	bus = acp_dict_lookup(&card->props, SPA_KEY_DEVICE_BUS);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_DEVICE_BUS, bus);
 
-	snprintf(channels, sizeof(channels), "%d", dev->format.channels);
+	snprintf(channels, sizeof(channels), "%d",
+			encoder != NULL ? encoder->channels : dev->format.channels);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_AUDIO_CHANNELS, channels);
 
 	spa_strbuf_init(&b, positions, sizeof(positions));
-	spa_strbuf_append(&b, "[");
-	for (i = 0; i < dev->format.channels; i++) {
-		spa_strbuf_append(&b, "%s%s", i == 0 ? " " : ", ",
-				acp_channel_str(ch, sizeof(ch), dev->format.map[i]));
+	if (encoder != NULL) {
+		spa_strbuf_append(&b, "%s", encoder->position);
+	} else {
+		spa_strbuf_append(&b, "[");
+		for (i = 0; i < dev->format.channels; i++) {
+			spa_strbuf_append(&b, "%s%s", i == 0 ? " " : ", ",
+					acp_channel_str(ch, sizeof(ch), dev->format.map[i]));
+		}
+		spa_strbuf_append(&b, " ]");
 	}
-	spa_strbuf_append(&b, " ]");
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_AUDIO_POSITION, positions);
 
-	if (dev->n_codecs > 0) {
+	if (encoder != NULL) {
+		spa_scnprintf(codecs, sizeof(codecs), "[\"PCM\",\"%s\"]",
+				spa_type_audio_iec958_codec_to_short_name(encoder->iec958_codec));
+		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.codecs", codecs);
+		items[n_items++] = SPA_DICT_ITEM_INIT("audio.adapt.encoder", encoder->name);
+		items[n_items++] = SPA_DICT_ITEM_INIT("audio.adapt.encoder.layout", encoder->layout);
+		spa_scnprintf(rate, sizeof(rate), "%u", encoder->rate);
+		items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_AUDIO_RATE, rate);
+	} else if (dev->n_codecs > 0) {
 		acp_iec958_codecs_to_json(dev->codecs, dev->n_codecs, codecs, sizeof(codecs));
 		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.codecs", codecs);
 	}
@@ -324,7 +345,7 @@ static int impl_add_listener(void *object,
 
 	if (profile) {
 		for (i = 0; i < profile->n_devices; i++)
-			emit_node(this, profile->devices[i]);
+			emit_node(this, profile, profile->devices[i]);
 	}
 
 	spa_hook_list_join(&this->hooks, &save);
@@ -867,7 +888,9 @@ static int impl_set_param(void *object,
 			spa_log_warn(this->log, "unknown profile %s", name);
 			return -EINVAL;
 		}
-		acp_card_set_profile(this->card, idx, save ? ACP_PROFILE_SAVE : 0);
+		if ((res = acp_card_set_profile(this->card, idx,
+				save ? ACP_PROFILE_SAVE : 0)) < 0)
+			return res;
 		emit_info(this, false);
 		break;
 	}
@@ -950,6 +973,12 @@ static bool has_device(struct acp_card_profile *pr, uint32_t index)
 	return false;
 }
 
+static bool encodes_device(struct acp_card_profile *pr, uint32_t index)
+{
+	return (pr->flags & ACP_PROFILE_ENCODER) && pr->encoder != NULL &&
+			pr->encoder_device != NULL && pr->encoder_device->index == index;
+}
+
 static void card_profile_changed(void *data, uint32_t old_index, uint32_t new_index)
 {
 	struct impl *this = data;
@@ -966,12 +995,13 @@ static void card_profile_changed(void *data, uint32_t old_index, uint32_t new_in
 	if (old_index != new_index) {
 		for (i = 0; i < op->n_devices; i++) {
 			uint32_t index = op->devices[i]->index;
-			if (has_device(np, index))
+			if (has_device(np, index) &&
+			    encodes_device(op, index) == encodes_device(np, index))
 				continue;
 			spa_device_emit_object_info(&this->hooks, index, NULL);
 		}
 		for (i = 0; i < np->n_devices; i++) {
-			emit_node(this, np->devices[i]);
+			emit_node(this, np, np->devices[i]);
 		}
 		setup_sources(this);
 

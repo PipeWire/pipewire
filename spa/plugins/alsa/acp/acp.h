@@ -184,6 +184,16 @@ const char *acp_available_str(enum acp_available status);
 
 struct acp_device;
 
+struct acp_encoder {
+	const char *name;		/**< AudioAdapter encoder selector and profile-name prefix. */
+	const char *description;	/**< Profile description format, including the port description. */
+	const char *layout;		/**< AudioAdapter input layout. */
+	const char *position;		/**< SPA audio.position array. */
+	uint32_t iec958_codec;		/**< One of enum spa_audio_iec958_codec. */
+	uint32_t channels;
+	uint32_t rate;
+};
+
 struct acp_card_events {
 #define ACP_VERSION_CARD_EVENTS	0
 	uint32_t version;
@@ -264,6 +274,7 @@ struct acp_card_profile {
 #define ACP_PROFILE_SAVE	(1<<2)		/* if the profile needs saving */
 #define ACP_PROFILE_PRO		(1<<3)		/* the Pro profile */
 #define ACP_PROFILE_HIDDEN	(1<<4)		/* don't show the profile */
+#define ACP_PROFILE_ENCODER	(1<<5)	/* PipeWire encoder profile */
 	uint32_t flags;
 
 	const char *name;
@@ -274,6 +285,12 @@ struct acp_card_profile {
 
 	uint32_t n_devices;
 	struct acp_device **devices;
+
+	const struct acp_encoder *encoder;	/* Codec-specific encoder profile properties. */
+	struct acp_device *encoder_device;	/* ALSA playback device belonging to the selected HDMI output. */
+	struct acp_port *encoder_port;		/* HDMI port whose ELD provides codec capability information. */
+	struct acp_card_profile *encoder_fallback; /* PCM profile restored if the encoder becomes unavailable. */
+	const char *encoder_alsa_path;		/* ALSA hdmi: endpoint used for IEC61937 output. */
 };
 
 struct acp_card {

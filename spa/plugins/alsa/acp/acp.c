@@ -311,11 +311,10 @@ static void profile_free(void *data)
 {
 	pa_alsa_profile *ap = data;
 	pa_dynarray_clear(&ap->out.devices);
-	if (ap->profile.flags & ACP_PROFILE_OFF) {
-		free(ap->name);
-		free(ap->description);
-		free(ap);
-	}
+	if (ap->profile.flags & ACP_PROFILE_ENCODER)
+		pa_xfree((char *)ap->profile.encoder_alsa_path);
+	if (ap->profile.flags & (ACP_PROFILE_OFF | ACP_PROFILE_ENCODER))
+		pa_alsa_profile_free(ap);
 }
 
 static const char *find_best_verb(pa_card *impl)
@@ -533,6 +532,178 @@ static bool contains_string(const char *arr, const char *str)
 	return false;
 }
 
+static bool port_is_hdmi(const pa_alsa_device *dev,
+		const pa_device_port *port)
+{
+	const char **d;
+
+	if (dev->device.direction != ACP_DIRECTION_PLAYBACK)
+		return false;
+	if (port->type == PA_DEVICE_PORT_TYPE_HDMI)
+		return true;
+	if (!(dev->device.flags & ACP_DEVICE_IEC958))
+		return false;
+
+	for (d = dev->device.device_strings; d != NULL && *d != NULL; d++)
+		if (pa_startswith(*d, "hdmi"))
+			return true;
+	return false;
+}
+
+static const struct acp_encoder encoder_codecs[] = {
+	{
+		.name = "ac3",
+		.description = N_("Digital Surround 5.1 (HDMI, PipeWire AC-3 Encoder) - %s"),
+		.layout = "5.1",
+		.position = "[ FL, FR, FC, LFE, SL, SR ]",
+		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
+		.channels = 6,
+		.rate = 48000,
+	},
+	{
+		.name = "dts",
+		.description = N_("Digital Surround 5.1 (HDMI, PipeWire DTS Core Encoder) - %s"),
+		.layout = "5.1",
+		.position = "[ FL, FR, FC, LFE, SL, SR ]",
+		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
+		.channels = 6,
+		.rate = 48000,
+	},
+};
+
+static pa_alsa_profile *find_encoder_base_profile(pa_alsa_device *dev,
+		pa_device_port *port)
+{
+	struct acp_card_profile *cp;
+	pa_alsa_profile *best = NULL;
+	void *state;
+
+	PA_HASHMAP_FOREACH(cp, port->profiles, state) {
+		pa_alsa_profile *ap = (pa_alsa_profile *)cp;
+
+		if (cp->flags & (ACP_PROFILE_OFF | ACP_PROFILE_PRO |
+				ACP_PROFILE_ENCODER | ACP_PROFILE_HIDDEN))
+			continue;
+		if (ap->output_mappings == NULL ||
+		    !pa_idxset_contains(ap->output_mappings, dev->mapping))
+			continue;
+		if (best == NULL || cp->priority > best->profile.priority)
+			best = ap;
+	}
+	return best;
+}
+
+static char *make_encoded_alsa_path(pa_card *impl, pa_alsa_device *dev)
+{
+	pa_alsa_ucm_device *ucm_device;
+	const char *card_id, *name, *suffix;
+	unsigned int number, hdmi_index;
+
+	if (dev->ucm_context == NULL ||
+	    (ucm_device = dev->ucm_context->ucm_device) == NULL)
+		return NULL;
+
+	name = pa_proplist_gets(ucm_device->proplist, PA_ALSA_PROP_UCM_NAME);
+	if (name == NULL || !pa_startswith(name, "HDMI"))
+		return NULL;
+
+	/* UCM names HDMI or HDMI1 select hdmi: DEV=0, HDMI2 selects DEV=1,
+	 * and so on.  This is the convention used by the ALSA UCM HDMI macro. */
+	suffix = name + strlen("HDMI");
+	if (*suffix == '\0') {
+		hdmi_index = 0;
+	} else {
+		if (pa_atou(suffix, &number) < 0 || number == 0)
+			return NULL;
+		hdmi_index = number - 1;
+	}
+
+	card_id = pa_proplist_gets(impl->proplist, "alsa.id");
+	if (card_id != NULL)
+		return pa_sprintf_malloc("hdmi:CARD=%s,DEV=%u", card_id,
+				hdmi_index);
+	return pa_sprintf_malloc("hdmi:CARD=%u,DEV=%u", impl->card.index,
+			hdmi_index);
+}
+
+static void add_encoder_profile(pa_card *impl, pa_alsa_device *dev,
+		pa_device_port *port, const struct acp_encoder *encoder)
+{
+	pa_alsa_profile *ap, *base;
+	char *alsa_path = NULL, *name;
+
+	base = find_encoder_base_profile(dev, port);
+	if (base == NULL)
+		return;
+	name = pa_sprintf_malloc("%s-encoder:%s", encoder->name, port->name);
+	if (pa_hashmap_get(impl->profiles, name) != NULL) {
+		pa_xfree(name);
+		return;
+	}
+	if (dev->ucm_context != NULL) {
+		alsa_path = make_encoded_alsa_path(impl, dev);
+		if (alsa_path == NULL) {
+			pa_log_warn("No encoded HDMI PCM path for UCM device %s",
+					pa_strnull(dev->device.name));
+			pa_xfree(name);
+			return;
+		}
+	}
+
+	ap = pa_xnew0(pa_alsa_profile, 1);
+	ap->profile_set = base->profile_set;
+	ap->name = name;
+	ap->description = pa_sprintf_malloc(_(encoder->description),
+			pa_strnull(port->description));
+	/* Keep lossy encoding below every normal profile for policy selection. */
+	ap->priority = 1;
+	ap->supported = true;
+	ap->ucm_context.verb = base->ucm_context.verb;
+	ap->output_mappings = pa_idxset_new(pa_idxset_trivial_hash_func,
+			pa_idxset_trivial_compare_func);
+	ap->input_mappings = pa_idxset_new(pa_idxset_trivial_hash_func,
+			pa_idxset_trivial_compare_func);
+	pa_idxset_put(ap->output_mappings, dev->mapping, NULL);
+
+	ap->profile.name = ap->name;
+	ap->profile.description = ap->description;
+	ap->profile.priority = ap->priority;
+	ap->profile.available = ACP_AVAILABLE_NO;
+	ap->profile.flags = ACP_PROFILE_ENCODER;
+	ap->profile.encoder = encoder;
+	ap->profile.encoder_device = &dev->device;
+	ap->profile.encoder_port = &port->port;
+	ap->profile.encoder_fallback = &base->profile;
+	ap->profile.encoder_alsa_path = alsa_path;
+
+	pa_dynarray_init(&ap->out.devices, NULL);
+	pa_dynarray_append(&ap->out.devices, dev);
+	pa_hashmap_put(port->profiles, ap->name, &ap->profile);
+
+	ap->profile.n_devices = pa_dynarray_size(&ap->out.devices);
+	ap->profile.devices = ap->out.devices.array.data;
+	pa_hashmap_put(impl->profiles, ap->name, &ap->profile);
+}
+
+static void add_encoder_profiles(pa_card *impl)
+{
+	pa_alsa_device *dev;
+	uint32_t idx, i;
+
+	PA_DYNARRAY_FOREACH(dev, &impl->out.devices, idx) {
+		pa_device_port *port;
+		void *state;
+
+		PA_HASHMAP_FOREACH(port, dev->ports, state) {
+			if (!port_is_hdmi(dev, port))
+				continue;
+			for (i = 0; i < ACP_N_ELEMENTS(encoder_codecs); i++)
+				add_encoder_profile(impl, dev, port,
+						&encoder_codecs[i]);
+		}
+	}
+}
+
 static void add_profiles(pa_card *impl)
 {
 	pa_alsa_profile *ap;
@@ -630,6 +801,7 @@ static void add_profiles(pa_card *impl)
 		cp->devices = ap->out.devices.array.data;
 		pa_hashmap_put(impl->profiles, ap->name, cp);
 	}
+	add_encoder_profiles(impl);
 
 
 	/* Add a conspicuous notice if there are errors in the UCM profile */
@@ -805,6 +977,56 @@ static void profile_set_available(pa_card *impl, uint32_t index,
 				old, status);
 }
 
+static enum acp_available encoder_profile_available(pa_alsa_profile *profile)
+{
+	struct acp_card_profile *p = &profile->profile;
+	pa_device_port *port = (pa_device_port *)p->encoder_port;
+	const char *codec, *codecs;
+
+	if (p->encoder == NULL || port == NULL ||
+	    port->port.available == ACP_AVAILABLE_NO)
+		return ACP_AVAILABLE_NO;
+	codecs = pa_proplist_gets(port->proplist,
+			ACP_KEY_IEC958_CODECS_DETECTED);
+	codec = spa_type_audio_iec958_codec_to_short_name(
+			p->encoder->iec958_codec);
+	return contains_string(codecs, codec) ?
+			ACP_AVAILABLE_YES : ACP_AVAILABLE_NO;
+}
+
+static void update_encoder_profile_available(pa_card *impl,
+		pa_alsa_profile *profile, bool emit)
+{
+	struct acp_card_profile *p = &profile->profile;
+	enum acp_available old = p->available;
+	enum acp_available available = encoder_profile_available(profile);
+	pa_device_port *port = (pa_device_port *)p->encoder_port;
+
+	if (old == available)
+		return;
+	profile_set_available(impl, p->index, available, false);
+
+	if (available == ACP_AVAILABLE_NO &&
+	    impl->card.active_profile_index == p->index &&
+	    port != NULL && port->port.available != ACP_AVAILABLE_NO &&
+	    p->encoder_fallback != NULL)
+		acp_card_set_profile(&impl->card, p->encoder_fallback->index, 0);
+
+	if (emit && impl->events && impl->events->profile_available)
+		impl->events->profile_available(impl->user_data, p->index,
+				old, available);
+}
+
+static void update_encoder_profiles_available(pa_card *impl, bool emit)
+{
+	pa_alsa_profile *profile;
+	void *state;
+
+	PA_HASHMAP_FOREACH(profile, impl->profiles, state)
+		if (profile->profile.flags & ACP_PROFILE_ENCODER)
+			update_encoder_profile_available(impl, profile, emit);
+}
+
 struct temp_port_avail {
 	pa_device_port *port;
 	pa_available_t avail;
@@ -858,6 +1080,10 @@ static void update_profile_availabilities(pa_card *impl)
 
 		if (profile->profile.flags & ACP_PROFILE_OFF)
 			continue;
+		if (profile->profile.flags & ACP_PROFILE_ENCODER) {
+			update_encoder_profile_available(impl, profile, true);
+			continue;
+		}
 
 		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
 			if (!pa_hashmap_get(port->profiles, profile->profile.name))
@@ -882,7 +1108,8 @@ input_port_found:
 		bool found_available_output_port = false;
 		enum acp_available available = ACP_AVAILABLE_UNKNOWN;
 
-		if (profile->profile.flags & ACP_PROFILE_OFF)
+		if (profile->profile.flags &
+		    (ACP_PROFILE_OFF | ACP_PROFILE_ENCODER))
 			continue;
 
 		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
@@ -924,8 +1151,11 @@ input_port_found:
 			profile_set_available(impl, profile->profile.index, available, false);
 	}
 
-	if (impl->card.active_profile_index != ACP_INVALID_INDEX)
-		profile_set_available(impl, impl->card.active_profile_index, active_available, true);
+	if (impl->card.active_profile_index != ACP_INVALID_INDEX &&
+	    !(impl->card.profiles[impl->card.active_profile_index]->flags &
+		    ACP_PROFILE_ENCODER))
+		profile_set_available(impl, impl->card.active_profile_index,
+				active_available, true);
 }
 
 static int report_jack_state(snd_mixer_elem_t *melem, unsigned int mask)
@@ -1302,6 +1532,7 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 	}
 
 	pa_proplist_as_dict(p->proplist, &p->port.props);
+	update_encoder_profiles_available(impl, mask != 0);
 
 	if (changed && mask != 0 && impl->events && impl->events->props_changed)
 		impl->events->props_changed(impl->user_data);
@@ -1375,6 +1606,8 @@ uint32_t acp_card_find_best_profile_index(struct acp_card *card, const char *nam
 		struct acp_card_profile *p = profiles[i];
 
 		if (SPA_FLAG_IS_SET(p->flags, ACP_PROFILE_HIDDEN))
+			continue;
+		if (name == NULL && SPA_FLAG_IS_SET(p->flags, ACP_PROFILE_ENCODER))
 			continue;
 
 		if (name) {
@@ -1971,6 +2204,9 @@ int acp_card_set_profile(struct acp_card *card, uint32_t new_index, uint32_t fla
 	np = (pa_alsa_profile*)profiles[new_index];
 	if (SPA_FLAG_IS_SET(np->profile.flags, ACP_PROFILE_HIDDEN))
 		return -EINVAL;
+	if (SPA_FLAG_IS_SET(np->profile.flags, ACP_PROFILE_ENCODER) &&
+	    np->profile.available != ACP_AVAILABLE_YES)
+		return -ENODEV;
 
 	new_flags = (np->profile.flags & ~(ACP_PROFILE_SAVE)) | ACP_PROFILE_ACTIVE | flags;
 
@@ -2031,6 +2267,14 @@ int acp_card_set_profile(struct acp_card *card, uint32_t new_index, uint32_t fla
 			}
 			device_enable(impl, am, &am->output);
 		}
+	}
+	if (np->profile.flags & ACP_PROFILE_ENCODER) {
+		struct acp_device *dev = np->profile.encoder_device;
+		struct acp_port *port = np->profile.encoder_port;
+
+		if (dev != NULL && port != NULL &&
+		    (res = acp_device_set_port(dev, port->index, 0)) < 0)
+			return res;
 	}
 
 	if (np->input_mappings) {

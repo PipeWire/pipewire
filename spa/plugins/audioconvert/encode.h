@@ -1,0 +1,32 @@
+/* Spa */
+/* SPDX-FileCopyrightText: Copyright © 2026 Wim Taymans */
+/* SPDX-License-Identifier: MIT */
+
+#include <string.h>
+#include <stdio.h>
+
+#include <spa/utils/defs.h>
+#include <spa/param/audio/raw.h>
+
+struct encoder {
+	uint32_t cpu_flags;
+	uint32_t func_cpu_flags;
+	const char *func_name;
+
+	struct spa_log *log;
+
+	uint32_t flags;
+	uint32_t rate;
+	uint32_t n_channels;
+
+	int (*process) (struct encoder *enc, void *dst, const float * SPA_RESTRICT src[],
+			uint32_t n_samples);
+	void (*free) (struct encoder *enc);
+
+	void *data;
+};
+
+int encoder_init(struct encoder *enc);
+
+#define encoder_process(enc,...)	(enc)->process(enc, __VA_ARGS__)
+#define encoder_free(enc)		(enc)->free(enc)

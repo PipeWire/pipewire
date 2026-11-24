@@ -38,6 +38,7 @@
 #include <spa/filter-graph/filter-graph.h>
 
 #include "volume-ops.h"
+#include "encode.h"
 #include "fmt-ops.h"
 #include "gaps-ops.h"
 #include "channelmix-ops.h"
@@ -209,6 +210,9 @@ struct dir {
 	struct convert conv;
 	unsigned int need_remap:1;
 	unsigned int control:1;
+
+	unsigned int encode:1;
+	struct encoder encoder;
 };
 
 struct stage_context {
@@ -233,6 +237,7 @@ struct stage_context {
 #define FILTER_BIT	(1<<2)
 #define MIX_BIT		(1<<3)
 #define DST_CONVERT_BIT	(1<<4)
+#define DST_ENCODE_BIT	(1<<5)
 	uint32_t bits;
 	struct port *ctrlport;
 	bool empty;
@@ -2638,6 +2643,28 @@ static int setup_out_convert(struct impl *this)
 	return 0;
 }
 
+static int setup_out_encode(struct impl *this)
+{
+	struct dir *out = &this->dir[SPA_DIRECTION_OUTPUT];
+	int res;
+
+	if (!out->encode)
+		return 0;
+
+	if (out->encoder.free)
+		encoder_free(&out->encoder);
+
+	out->encoder.rate = out->format.info.raw.rate;
+	out->encoder.n_channels = out->format.info.raw.channels;
+
+	if ((res = encoder_init(&out->encoder)) < 0)
+		return res;
+
+	spa_log_info(this->log, "%p: got encoder", this);
+
+	return 0;
+}
+
 static uint32_t resample_update_rate_match(struct impl *this, bool passthrough, uint32_t size, uint32_t queued)
 {
 	uint32_t delay, match_size, latency;
@@ -2759,6 +2786,8 @@ static int setup_convert(struct impl *this)
 	if ((res = setup_resample(this)) < 0)
 		return res;
 	if ((res = setup_out_convert(this)) < 0)
+		return res;
+	if ((res = setup_out_encode(this)) < 0)
 		return res;
 
 	this->maxsize = this->quantum_limit * sizeof(float);
@@ -2922,13 +2951,27 @@ static int port_param_enum_formats_control(struct impl *impl, struct port *port,
 static int port_param_enum_formats_audio(struct impl *impl, struct port *port, uint32_t id,
 		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
 {
+	struct spa_pod_frame f[1];
+	uint32_t rate = impl->io_position ?
+		impl->io_position->clock.target_rate.denom : DEFAULT_RATE;
+
 	switch (index) {
 	case 0:
-	{
-		struct spa_pod_frame f[1];
-		uint32_t rate = impl->io_position ?
-			impl->io_position->clock.target_rate.denom : DEFAULT_RATE;
-
+		spa_pod_builder_push_object(b, &f[0],
+				SPA_TYPE_OBJECT_Format, id);
+		spa_pod_builder_add(b,
+			SPA_FORMAT_mediaType,      SPA_POD_Id(SPA_MEDIA_TYPE_audio),
+			SPA_FORMAT_mediaSubtype,   SPA_POD_Id(SPA_MEDIA_SUBTYPE_iec958),
+			0);
+		if (!impl->props.resample_disabled) {
+			spa_pod_builder_add(b,
+				SPA_FORMAT_AUDIO_rate,     SPA_POD_CHOICE_RANGE_Int(
+					rate, 1, INT32_MAX),
+				0);
+		}
+		*param = spa_pod_builder_pop(b, &f[0]);
+		break;
+	case 1:
 		spa_pod_builder_push_object(b, &f[0],
 				SPA_TYPE_OBJECT_Format, id);
 		spa_pod_builder_add(b,
@@ -2973,7 +3016,6 @@ static int port_param_enum_formats_audio(struct impl *impl, struct port *port, u
 			0);
 		*param = spa_pod_builder_pop(b, &f[0]);
 		break;
-	}
 	default:
 		return 0;
 	}
@@ -3356,6 +3398,7 @@ static int port_set_format_audio(struct impl *this,
 		struct port *port, uint32_t flags, const struct spa_pod *format,
 		struct spa_audio_info *info)
 {
+	bool encode = false;
 	int res;
 	struct dir *dir = &this->dir[port->direction];
 
@@ -3387,6 +3430,22 @@ static int port_set_format_audio(struct impl *this,
 			port->blocks = 1;
 		}
 		break;
+	case SPA_MEDIA_SUBTYPE_iec958:
+		/* pretent we output raw F32 planar */
+		info->media_subtype = SPA_MEDIA_SUBTYPE_raw;
+		info->info.raw.format = SPA_AUDIO_FORMAT_DSP_F32;
+		info->info.raw.rate = 0;
+		info->info.raw.channels = 6;
+		info->info.raw.position[0] = SPA_AUDIO_CHANNEL_FL;
+		info->info.raw.position[1] = SPA_AUDIO_CHANNEL_FR;
+		info->info.raw.position[2] = SPA_AUDIO_CHANNEL_FC;
+		info->info.raw.position[3] = SPA_AUDIO_CHANNEL_LFE;
+		info->info.raw.position[4] = SPA_AUDIO_CHANNEL_SL;
+		info->info.raw.position[5] = SPA_AUDIO_CHANNEL_SR;
+		port->blocks = 1;
+		port->stride = 4;
+		encode = true;
+		break;
 	default:
 		spa_log_error(this->log, "unexpected audio subtype %d",
 				info->media_subtype);
@@ -3394,6 +3453,7 @@ static int port_set_format_audio(struct impl *this,
 	}
 	dir->format = *info;
 	dir->have_format = true;
+	dir->encode = encode;
 	this->setup = false;
 	return 0;
 }
@@ -4128,6 +4188,30 @@ static void add_dst_convert_stage(struct impl *impl, struct stage_context *ctx)
 	ctx->src_idx = s->out_idx;
 }
 
+static void run_dst_encode_stage(struct stage *s, struct stage_context *c)
+{
+	struct impl *impl = s->impl;
+	void **out_datas = c->datas[s->out_idx];
+	const float **in_datas = (const float**)c->datas[s->in_idx];
+	struct dir *dir = &impl->dir[SPA_DIRECTION_OUTPUT];
+	int res;
+
+	res = encoder_process(&dir->encoder, out_datas[0], in_datas, c->n_samples);
+	spa_log_trace_fp(impl->log, "%p: output encode %d -> %d", impl, c->n_samples, res);
+}
+static void add_dst_encode_stage(struct impl *impl, struct stage_context *ctx)
+{
+	struct stage *s = &impl->stages[impl->n_stages];
+	SPA_FLAG_CLEAR(ctx->bits, DST_ENCODE_BIT);
+	s->impl = impl;
+	s->in_idx = ctx->src_idx;
+	s->out_idx = get_dst_idx(ctx);
+	s->data = NULL;
+	s->run = run_dst_encode_stage;
+	spa_log_trace(impl->log, "%p: stage %d", impl, impl->n_stages);
+	impl->n_stages++;
+	ctx->src_idx = s->out_idx;
+}
 static void recalc_stages(struct impl *this, struct stage_context *ctx)
 {
 	struct dir *dir;
@@ -4153,6 +4237,8 @@ static void recalc_stages(struct impl *this, struct stage_context *ctx)
 	dir = &this->dir[SPA_DIRECTION_OUTPUT];
 	SPA_FLAG_UPDATE(ctx->bits, DST_CONVERT_BIT, !convert_is_passthrough(&dir->conv));
 	out_need_remap = dir->need_remap;
+
+	SPA_FLAG_UPDATE(ctx->bits, DST_ENCODE_BIT, dir->encode);
 
 	this->resample_passthrough = resample_is_passthrough(this);
 	SPA_FLAG_UPDATE(ctx->bits, RESAMPLE_BIT, !this->resample_passthrough);
@@ -4214,6 +4300,9 @@ static void recalc_stages(struct impl *this, struct stage_context *ctx)
 
 	if (this->direction == SPA_DIRECTION_OUTPUT && do_wav)
 		add_wav_stage(this, ctx);
+
+	if (SPA_FLAG_IS_SET(ctx->bits, DST_ENCODE_BIT))
+		add_dst_encode_stage(this, ctx);
 
 	spa_log_debug(this->log, "got %u processing stages", this->n_stages);
 }
@@ -4697,6 +4786,8 @@ static void free_dir(struct impl *this, enum spa_direction direction)
 	}
 	if (dir->conv.free)
 		convert_free(&dir->conv);
+	if (dir->encoder.free)
+		encoder_free(&dir->encoder);
 	free(dir->tag);
 }
 

@@ -2969,6 +2969,9 @@ static int port_param_enum_formats_audio(struct impl *impl, struct port *port, u
 					rate, 1, INT32_MAX),
 				0);
 		}
+		spa_pod_builder_add(b,
+			SPA_FORMAT_AUDIO_iec958Codec,     SPA_POD_Id(SPA_AUDIO_IEC958_CODEC_AC3),
+				0);
 		*param = spa_pod_builder_pop(b, &f[0]);
 		break;
 	case 1:
@@ -3431,6 +3434,21 @@ static int port_set_format_audio(struct impl *this,
 		}
 		break;
 	case SPA_MEDIA_SUBTYPE_iec958:
+	{
+		if ((res = spa_format_audio_iec958_parse(format, &info->info.iec958)) < 0) {
+			spa_log_error(this->log, "can't parse format %s", spa_strerror(res));
+			return res;
+		}
+		switch (info->info.iec958.codec) {
+		case SPA_AUDIO_IEC958_CODEC_AC3:
+			dir->encoder.codec = 0;
+			break;
+		case SPA_AUDIO_IEC958_CODEC_DTS:
+			dir->encoder.codec = 1;
+			break;
+		default:
+			return -EINVAL;
+		}
 		/* pretent we output raw F32 planar */
 		info->media_subtype = SPA_MEDIA_SUBTYPE_raw;
 		info->info.raw.format = SPA_AUDIO_FORMAT_DSP_F32;
@@ -3446,6 +3464,7 @@ static int port_set_format_audio(struct impl *this,
 		port->stride = 4;
 		encode = true;
 		break;
+	}
 	default:
 		spa_log_error(this->log, "unexpected audio subtype %d",
 				info->media_subtype);

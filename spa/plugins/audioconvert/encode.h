@@ -16,6 +16,7 @@ struct encoder {
 	struct spa_log *log;
 
 	uint32_t flags;
+	uint32_t codec;
 	uint32_t rate;
 	uint32_t n_channels;
 

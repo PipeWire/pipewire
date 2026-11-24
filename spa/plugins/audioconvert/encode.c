@@ -13,15 +13,19 @@
 #include <spa/support/log.h>
 #include <spa/utils/defs.h>
 
+#include "fmt-ops.h"
 #include "encode.h"
 
+
 #define AC3_ENC_FRAME_SAMPLES	1536u
+#define DTS_ENC_FRAME_SAMPLES	512u
 
 struct encoder_data {
 	const AVCodec *encoder;
 	AVCodecContext *context;
 	AVFrame *frame;
 	AVPacket *packet;
+	int frame_size;
 	uint32_t queued;
 
 	uint8_t outbuf[AC3_ENC_FRAME_SAMPLES * 8 + 16];
@@ -44,17 +48,39 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 		const float * SPA_RESTRICT src[], uint32_t n_samples)
 {
 	struct encoder_data *d = enc->data;
-	uint32_t i, p_bytes;
+	uint32_t i, j, p_bytes, frame_size = d->frame_size;
 	int res;
+#if __BYTE_ORDER == __LITTLE_ENDIAN
+	int o0 = 1, o1 = 0, o2 = 3, o3 = 2, o4 = 5, o5 = 4, o6 = 7, o7 = 6;
+#else
+	int o0 = 0, o1 = 1, o2 = 2, o3 = 3, o4 = 4, o5 = 5, o6 = 6, o7 = 7;
+#endif
 
-	for (i = 0; i < enc->n_channels; i++) {
-		memcpy(SPA_PTROFF(d->frame->extended_data[i], d->queued * sizeof(float), void),
-					SPA_PTROFF(src[i], offs * sizeof(float), void),
-					n_samples * sizeof(float));
+	switch (enc->codec) {
+	case 0:
+		for (i = 0; i < enc->n_channels; i++) {
+			float *s = SPA_PTROFF(src[i], offs * sizeof(float), float);
+			void *t = SPA_PTROFF(d->frame->extended_data[i], d->queued * sizeof(float), void);
+			memcpy(t, s, n_samples * sizeof(float));
+		}
+		break;
+	case 1:
+	{
+		int32_t *t = SPA_PTROFF(d->frame->data[0],
+				d->queued * sizeof(int32_t) * enc->n_channels, int32_t);
+		for (i = 0; i < n_samples; i++) {
+			for (j = 0; j < enc->n_channels; j++) {
+				float *s = SPA_PTROFF(src[j], (offs + i) * sizeof(float), float);
+				*t++ = F32_TO_S32(*s);
+			}
+		}
+		break;
 	}
+	}
+
 	d->queued += n_samples;
 
-	if (d->queued == AC3_ENC_FRAME_SAMPLES) {
+	if (d->queued == frame_size) {
 		uint8_t *b, *p;
 
 		d->queued = 0;
@@ -73,33 +99,35 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 
 		b = d->outbuf + d->outfill * 4;
 
+		b[o0] = 0xf8; /* sync words */
+		b[o1] = 0x72;
+		b[o2] = 0x4e;
+		b[o3] = 0x1f;
+
+		switch (enc->codec) {
+		case 0:
+			b[o4] = p[5] & 7; /* bsmod */
+			b[o5] = 0x01; /* data type */
+			break;
+		case 1:
+			b[o4] = 0;
+			b[o5] = 11 + (d->frame_size / 1024);
+			break;
+		}
+		b[o6] = ((p_bytes * 8) >> 8) & 0xff;
+		b[o7] = (p_bytes * 8) & 0xff;
+
 #if __BYTE_ORDER == __LITTLE_ENDIAN
-		b[0] = 0x72;
-		b[1] = 0xf8; /* sync words */
-		b[2] = 0x1f;
-		b[3] = 0x4e;
-		b[4] = 0x01; /* data type */
-		b[5] = p[5] & 7; /* bsmod */
-		b[6] = (p_bytes * 8) & 0xff;
-		b[7] = ((p_bytes * 8) >> 8) & 0xff;
 		for (i = 0; i < p_bytes; i+=2) {
 			b[i+8] = p[i+1];
 			b[i+9] = p[i];
 		}
 #else
-		b[0] = 0xf8; /* sync words */
-		b[1] = 0x72;
-		b[2] = 0x4e;
-		b[3] = 0x1f;
-		b[4] = p[5] & 7; /* bsmod */
-		b[5] = 0x01; /* data type */
-		b[6] = ((p_bytes * 8) >> 8) & 0xff;
-		b[7] = (p_bytes * 8) & 0xff;
 		memcpy(b+8, p, p_bytes);
 #endif
-		memset(b+8+p_bytes, 0, AC3_ENC_FRAME_SAMPLES*4 - (p_bytes+8));
+		memset(b+8+p_bytes, 0, frame_size*4 - (p_bytes+8));
 
-		d->outfill += AC3_ENC_FRAME_SAMPLES;
+		d->outfill += frame_size;
 	}
 
 	memcpy(SPA_PTROFF(dst, offs * 4, void), d->outbuf, n_samples * 4);
@@ -115,11 +143,11 @@ static int impl_encoder_process(struct encoder *enc, void *dst,
 		const float * SPA_RESTRICT src[], uint32_t n_samples)
 {
 	struct encoder_data *d = enc->data;
-	uint32_t offs, to_process;
+	uint32_t offs, to_process, frame_size = d->frame_size;
 
 	offs = 0;
 	while (n_samples > 0) {
-		to_process = SPA_MIN(AC3_ENC_FRAME_SAMPLES - d->queued, n_samples);
+		to_process = SPA_MIN(frame_size - d->queued, n_samples);
 		process(enc, offs, dst, src, to_process);
 		n_samples -= to_process;
 		offs += to_process;
@@ -132,20 +160,7 @@ int encoder_init(struct encoder *enc)
 	struct encoder_data *d;
 	int64_t bit_rate;
 	AVChannelLayout layout;
-	int res;
-
-	switch (enc->n_channels) {
-	case 2:
-		layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
-		bit_rate = 192000;
-		break;
-	case 6:
-		layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT1;
-		bit_rate = 512000;
-		break;
-	default:
-		return -EINVAL;
-	}
+	int res, codec, sample_fmt;
 
 	d = calloc(1, sizeof(*d));
 	if (d == NULL)
@@ -153,7 +168,37 @@ int encoder_init(struct encoder *enc)
 
 	enc->data = d;
 
-	d->encoder = avcodec_find_encoder(AV_CODEC_ID_AC3);
+	switch (enc->codec) {
+	case 0:
+		switch (enc->n_channels) {
+		case 2:
+			layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
+			bit_rate = 192000;
+			break;
+		case 6:
+			layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT1;
+			bit_rate = 512000;
+			break;
+		default:
+			goto invalid;
+		}
+		d->frame_size = AC3_ENC_FRAME_SAMPLES;
+		sample_fmt = AV_SAMPLE_FMT_FLTP;
+		codec = AV_CODEC_ID_AC3;
+		break;
+	case 1:
+		layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT1;
+		bit_rate = 1411200;
+		d->frame_size = DTS_ENC_FRAME_SAMPLES;
+		sample_fmt = AV_SAMPLE_FMT_S32;
+		codec = AV_CODEC_ID_DTS;
+		break;
+	default:
+		goto invalid;
+	}
+
+
+	d->encoder = avcodec_find_encoder(codec);
 	if (d->encoder == NULL) {
 		impl_encoder_free(enc);
 		return -ENOTSUP;
@@ -168,8 +213,9 @@ int encoder_init(struct encoder *enc)
 	}
 
 	d->context->bit_rate = bit_rate;
-	d->context->sample_fmt = AV_SAMPLE_FMT_FLTP;
+	d->context->sample_fmt = sample_fmt;
 	d->context->sample_rate = enc->rate;
+	d->context->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
 	d->context->time_base = (AVRational) {
 		.num = 1,
 		.den = enc->rate,
@@ -179,7 +225,7 @@ int encoder_init(struct encoder *enc)
 
 	if ((res = avcodec_open2(d->context, d->encoder, NULL)) < 0)
 		goto error;
-	if (d->context->frame_size != AC3_ENC_FRAME_SAMPLES) {
+	if (d->context->frame_size != d->frame_size) {
 		res = AVERROR(EINVAL);
 		goto error;
 	}
@@ -200,4 +246,8 @@ int encoder_init(struct encoder *enc)
 error:
 	impl_encoder_free(enc);
 	return res == AVERROR(ENOMEM) ? -ENOMEM : -EIO;
+invalid:
+	res = -EINVAL;
+	impl_encoder_free(enc);
+	return res;
 }

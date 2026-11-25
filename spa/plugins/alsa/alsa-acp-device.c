@@ -244,10 +244,12 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 		spa_scnprintf(codecs, sizeof(codecs), "[\"PCM\",\"%s\"]",
 				spa_type_audio_iec958_codec_to_short_name(encoder->iec958_codec));
 		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.codecs", codecs);
-		items[n_items++] = SPA_DICT_ITEM_INIT("audio.adapt.encoder", encoder->name);
-		items[n_items++] = SPA_DICT_ITEM_INIT("audio.adapt.encoder.layout", encoder->layout);
+		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.encoder", encoder->name);
+		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.codec",
+				spa_type_audio_iec958_codec_to_short_name(encoder->iec958_codec));
+		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.layout", encoder->layout);
 		spa_scnprintf(rate, sizeof(rate), "%u", encoder->rate);
-		items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_AUDIO_RATE, rate);
+		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.rate", rate);
 	} else if (dev->n_codecs > 0) {
 		acp_iec958_codecs_to_json(dev->codecs, dev->n_codecs, codecs, sizeof(codecs));
 		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.codecs", codecs);

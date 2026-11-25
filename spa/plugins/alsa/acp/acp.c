@@ -545,7 +545,8 @@ static bool port_is_hdmi(const pa_alsa_device *dev,
 		return false;
 
 	for (d = dev->device.device_strings; d != NULL && *d != NULL; d++)
-		if (pa_startswith(*d, "hdmi"))
+		if (pa_startswith(*d, "iec958") ||
+		    pa_startswith(*d, "hdmi"))
 			return true;
 	return false;
 }
@@ -553,7 +554,7 @@ static bool port_is_hdmi(const pa_alsa_device *dev,
 static const struct acp_encoder encoder_codecs[] = {
 	{
 		.name = "ac3",
-		.description = N_("Digital Stereo (HDMI, PipeWire AC-3 Encoder) - %s"),
+		.description = N_("Digital Stereo (PipeWire AC-3 Encoder) - %s"),
 		.layout = "stereo",
 		.position = "[ FL, FR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
@@ -562,7 +563,7 @@ static const struct acp_encoder encoder_codecs[] = {
 	},
 	{
 		.name = "ac3",
-		.description = N_("Digital Surround 5.1 (HDMI, PipeWire AC-3 Encoder) - %s"),
+		.description = N_("Digital Surround 5.1 (PipeWire AC-3 Encoder) - %s"),
 		.layout = "5.1",
 		.position = "[ FL, FR, FC, LFE, SL, SR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
@@ -571,7 +572,7 @@ static const struct acp_encoder encoder_codecs[] = {
 	},
 	{
 		.name = "dts",
-		.description = N_("Digital Stereo (HDMI, PipeWire DTS Core Encoder) - %s"),
+		.description = N_("Digital Stereo (PipeWire DTS Core Encoder) - %s"),
 		.layout = "stereo",
 		.position = "[ FL, FR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
@@ -580,7 +581,7 @@ static const struct acp_encoder encoder_codecs[] = {
 	},
 	{
 		.name = "dts",
-		.description = N_("Digital Surround 5.1 (HDMI, PipeWire DTS Core Encoder) - %s"),
+		.description = N_("Digital Surround 5.1 (PipeWire DTS Core Encoder) - %s"),
 		.layout = "5.1",
 		.position = "[ FL, FR, FC, LFE, SL, SR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
@@ -694,7 +695,7 @@ static void add_encoder_profile(pa_card *impl, pa_alsa_device *dev,
 	ap->profile.name = ap->name;
 	ap->profile.description = ap->description;
 	ap->profile.priority = ap->priority;
-	ap->profile.available = ACP_AVAILABLE_NO;
+	ap->profile.available = ACP_AVAILABLE_UNKNOWN;
 	ap->profile.flags = ACP_PROFILE_ENCODER;
 	ap->profile.encoder = encoder;
 	ap->profile.encoder_device = &dev->device;
@@ -2251,7 +2252,7 @@ int acp_card_set_profile(struct acp_card *card, uint32_t new_index, uint32_t fla
 	if (SPA_FLAG_IS_SET(np->profile.flags, ACP_PROFILE_HIDDEN))
 		return -EINVAL;
 	if (SPA_FLAG_IS_SET(np->profile.flags, ACP_PROFILE_ENCODER) &&
-	    np->profile.available != ACP_AVAILABLE_YES)
+	    np->profile.available == ACP_AVAILABLE_NO)
 		return -ENODEV;
 
 	new_flags = (np->profile.flags & ~(ACP_PROFILE_SAVE)) | ACP_PROFILE_ACTIVE | flags;

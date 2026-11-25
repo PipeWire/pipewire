@@ -350,6 +350,9 @@ struct impl {
 	bool recalc;
 
 	char group_name[128];
+	uint32_t iec958_codec;
+	uint32_t iec958_rate;
+	struct spa_audio_layout_info iec958_layout;
 
 	uint32_t maxsize;
 	uint32_t maxports;
@@ -2660,7 +2663,8 @@ static int setup_out_encode(struct impl *this)
 	if ((res = encoder_init(&out->encoder)) < 0)
 		return res;
 
-	spa_log_info(this->log, "%p: got encoder", this);
+	spa_log_info(this->log, "%p: got encoder codec:%d rate:%d channels:%d", this,
+			out->encoder.codec, out->encoder.rate, out->encoder.n_channels);
 
 	return 0;
 }
@@ -2948,12 +2952,12 @@ static int port_param_enum_formats_control(struct impl *impl, struct port *port,
 	return 1;
 }
 
-static int port_param_enum_formats_audio(struct impl *impl, struct port *port, uint32_t id,
+static int port_param_enum_formats_iec958(struct impl *impl, struct port *port, uint32_t id,
 		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
 {
 	struct spa_pod_frame f[1];
-	uint32_t rate = impl->io_position ?
-		impl->io_position->clock.target_rate.denom : DEFAULT_RATE;
+	uint32_t rate = impl->iec958_rate ? impl->iec958_rate :
+		impl->io_position ? impl->io_position->clock.target_rate.denom : DEFAULT_RATE;
 
 	switch (index) {
 	case 0:
@@ -2963,18 +2967,30 @@ static int port_param_enum_formats_audio(struct impl *impl, struct port *port, u
 			SPA_FORMAT_mediaType,      SPA_POD_Id(SPA_MEDIA_TYPE_audio),
 			SPA_FORMAT_mediaSubtype,   SPA_POD_Id(SPA_MEDIA_SUBTYPE_iec958),
 			0);
-		if (!impl->props.resample_disabled) {
-			spa_pod_builder_add(b,
-				SPA_FORMAT_AUDIO_rate,     SPA_POD_CHOICE_RANGE_Int(
-					rate, 1, INT32_MAX),
-				0);
-		}
 		spa_pod_builder_add(b,
-			SPA_FORMAT_AUDIO_iec958Codec,     SPA_POD_Id(SPA_AUDIO_IEC958_CODEC_AC3),
-				0);
+			SPA_FORMAT_AUDIO_rate,     SPA_POD_CHOICE_RANGE_Int(
+				rate, 1, INT32_MAX),
+			0);
+		spa_pod_builder_add(b,
+			SPA_FORMAT_AUDIO_iec958Codec,     SPA_POD_Id(impl->iec958_codec),
+			0);
 		*param = spa_pod_builder_pop(b, &f[0]);
 		break;
-	case 1:
+	default:
+		return 0;
+	}
+	return 1;
+}
+
+static int port_param_enum_formats_audio(struct impl *impl, struct port *port, uint32_t id,
+		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+{
+	struct spa_pod_frame f[1];
+	uint32_t rate = impl->io_position ?
+		impl->io_position->clock.target_rate.denom : DEFAULT_RATE;
+
+	switch (index) {
+	case 0:
 		spa_pod_builder_push_object(b, &f[0],
 				SPA_TYPE_OBJECT_Format, id);
 		spa_pod_builder_add(b,
@@ -3032,6 +3048,8 @@ static int port_param_enum_formats(struct impl *impl, struct port *port, uint32_
 		return port_param_enum_formats_dsp(impl, port, id, index, param, b);
 	} else if (port->is_control) {
 		return port_param_enum_formats_control(impl, port, id, index, param, b);
+	} else if (impl->iec958_codec > SPA_AUDIO_IEC958_CODEC_PCM) {
+		return port_param_enum_formats_iec958(impl, port, id, index, param, b);
 	} else {
 		return port_param_enum_formats_audio(impl, port, id, index, param, b);
 	}
@@ -3435,11 +3453,12 @@ static int port_set_format_audio(struct impl *this,
 		break;
 	case SPA_MEDIA_SUBTYPE_iec958:
 	{
-		if ((res = spa_format_audio_iec958_parse(format, &info->info.iec958)) < 0) {
+		struct spa_audio_info_iec958 iinfo;
+		if ((res = spa_format_audio_iec958_parse(format, &iinfo)) < 0) {
 			spa_log_error(this->log, "can't parse format %s", spa_strerror(res));
 			return res;
 		}
-		switch (info->info.iec958.codec) {
+		switch (iinfo.codec) {
 		case SPA_AUDIO_IEC958_CODEC_AC3:
 			dir->encoder.codec = 0;
 			break;
@@ -3452,14 +3471,10 @@ static int port_set_format_audio(struct impl *this,
 		/* pretent we output raw F32 planar */
 		info->media_subtype = SPA_MEDIA_SUBTYPE_raw;
 		info->info.raw.format = SPA_AUDIO_FORMAT_DSP_F32;
-		info->info.raw.rate = 0;
-		info->info.raw.channels = 6;
-		info->info.raw.position[0] = SPA_AUDIO_CHANNEL_FL;
-		info->info.raw.position[1] = SPA_AUDIO_CHANNEL_FR;
-		info->info.raw.position[2] = SPA_AUDIO_CHANNEL_FC;
-		info->info.raw.position[3] = SPA_AUDIO_CHANNEL_LFE;
-		info->info.raw.position[4] = SPA_AUDIO_CHANNEL_SL;
-		info->info.raw.position[5] = SPA_AUDIO_CHANNEL_SR;
+		info->info.raw.rate = iinfo.rate;
+		info->info.raw.channels = this->iec958_layout.n_channels;
+		memcpy(info->info.raw.position, this->iec958_layout.position,
+				this->iec958_layout.n_channels * sizeof(uint32_t));
 		port->blocks = 1;
 		port->stride = 4;
 		encode = true;
@@ -4213,10 +4228,9 @@ static void run_dst_encode_stage(struct stage *s, struct stage_context *c)
 	void **out_datas = c->datas[s->out_idx];
 	const float **in_datas = (const float**)c->datas[s->in_idx];
 	struct dir *dir = &impl->dir[SPA_DIRECTION_OUTPUT];
-	int res;
 
-	res = encoder_process(&dir->encoder, out_datas[0], in_datas, c->n_samples);
-	spa_log_trace_fp(impl->log, "%p: output encode %d -> %d", impl, c->n_samples, res);
+	encoder_process(&dir->encoder, out_datas[0], in_datas, c->n_samples);
+	spa_log_trace_fp(impl->log, "%p: output encode %d -> %d", impl, c->n_samples);
 }
 static void add_dst_encode_stage(struct impl *impl, struct stage_context *ctx)
 {
@@ -4899,6 +4913,7 @@ impl_init(const struct spa_handle_factory *factory,
 	this->gaps.order = 16;
 	this->gaps.threshold = 0.98;
 	this->resample_report_latency = true;
+	this->iec958_codec = SPA_AUDIO_IEC958_CODEC_PCM;
 
 	for (i = 0; info && i < info->n_items; i++) {
 		const char *k = info->items[i].key;
@@ -4944,6 +4959,13 @@ impl_init(const struct spa_handle_factory *factory,
 			spa_atou32(s, &this->gaps.order, 0);
 		else if (spa_streq(k, "predict.threshold"))
 			spa_atod(s, &this->gaps.threshold);
+		else if (spa_streq(k, "iec958.codec"))
+			this->iec958_codec = spa_type_audio_iec958_codec_from_short_name(s);
+		else if (spa_streq(k, "iec958.rate"))
+			spa_atou32(s, &this->iec958_rate, 0);
+		else if (spa_streq(k, "iec958.layout"))
+			spa_audio_layout_info_parse_name(&this->iec958_layout,
+					sizeof(this->iec958_layout), s);
 	}
 	this->props.channel.n_volumes = this->props.n_channels;
 	this->props.soft.n_volumes = this->props.n_channels;

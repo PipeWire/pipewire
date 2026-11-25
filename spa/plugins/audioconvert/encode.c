@@ -187,8 +187,18 @@ int encoder_init(struct encoder *enc)
 		codec = AV_CODEC_ID_AC3;
 		break;
 	case 1:
-		layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT1;
-		bit_rate = 1411200;
+		switch (enc->n_channels) {
+		case 2:
+			layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
+			bit_rate = 512000;
+			break;
+		case 6:
+			layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_5POINT1;
+			bit_rate = 1411200;
+			break;
+		default:
+			goto invalid;
+		}
 		d->frame_size = DTS_ENC_FRAME_SAMPLES;
 		sample_fmt = AV_SAMPLE_FMT_S32;
 		codec = AV_CODEC_ID_DTS;

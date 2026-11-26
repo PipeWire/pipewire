@@ -70,7 +70,11 @@ struct globals {
 	uint32_t dev_map[MAX_DEV];
 };
 
-static struct globals globals;
+static struct globals globals = {
+	.lock = PTHREAD_MUTEX_INITIALIZER,
+	.file_maps = PW_ARRAY_INIT(1024),
+	.fd_maps = PW_ARRAY_INIT(256),
+};
 
 struct global;
 
@@ -2693,9 +2697,6 @@ static void initialize(void)
 	 * PipeWire initialisation (pw_init + PW_LOG_TOPIC_INIT) is deferred
 	 * to ensure it runs on-demand in the first actual V4L2 open call.
 	 */
-	pthread_mutex_init(&globals.lock, NULL);
-	pw_array_init(&globals.file_maps, 1024);
-	pw_array_init(&globals.fd_maps, 256);
 }
 
 const struct fops *get_fops(void)

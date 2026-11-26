@@ -10,14 +10,9 @@
 typedef off_t off64_t;	/* off_t is already 64 bits */
 #endif
 
-struct fops {
-	int (*openat)(int dirfd, const char *path, int oflag, mode_t mode);
-	int (*dup)(int oldfd);
-	int (*close)(int fd);
-	int (*ioctl)(int fd, unsigned long request, void *arg);
-	void *(*mmap)(void *addr, size_t length, int prot,
-			int flags, int fd, off64_t offset);
-	int (*munmap)(void *addr, size_t length);
-};
-
-const struct fops *get_fops(void);
+int pw_v4l2_openat(int dirfd, const char *path, int oflag, mode_t mode);
+int pw_v4l2_dup(int oldfd);
+int pw_v4l2_close(int fd);
+int pw_v4l2_ioctl(int fd, unsigned long request, void *arg);
+void *pw_v4l2_mmap(void *addr, size_t length, int prot, int flags, int fd, off64_t offset);
+int pw_v4l2_munmap(void *addr, size_t length);

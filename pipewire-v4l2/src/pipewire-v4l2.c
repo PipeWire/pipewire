@@ -95,7 +95,6 @@ struct file {
 	uint32_t dev_id;
 	uint32_t serial;
 
-	struct pw_properties *props;
 	struct pw_thread_loop *loop;
 	struct pw_loop *l;
 	struct pw_context *context;
@@ -804,6 +803,7 @@ static int v4l2_openat(int dirfd, const char *path, int oflag, mode_t mode)
 	bool passthrough = true;
 	uint32_t dev_id = SPA_ID_INVALID;
 	char *real_path;
+	spa_autoptr(pw_properties) props = NULL;
 
 	real_path = realpath(path, NULL);
 	if (!real_path)
@@ -838,7 +838,7 @@ static int v4l2_openat(int dirfd, const char *path, int oflag, mode_t mode)
 		goto error;
 
 	file->dev_id = dev_id;
-	file->props = pw_properties_new(
+	props = pw_properties_new(
 			PW_KEY_CLIENT_API, "v4l2",
 			NULL);
 	file->loop = pw_thread_loop_new("v4l2", NULL);
@@ -847,7 +847,7 @@ static int v4l2_openat(int dirfd, const char *path, int oflag, mode_t mode)
 
 	file->l = pw_thread_loop_get_loop(file->loop);
 	file->context = pw_context_new(file->l,
-			pw_properties_copy(file->props), 0);
+			pw_properties_copy(props), 0);
 	if (file->context == NULL)
 		goto error;
 
@@ -856,7 +856,7 @@ static int v4l2_openat(int dirfd, const char *path, int oflag, mode_t mode)
 	pw_thread_loop_lock(file->loop);
 
 	file->core = pw_context_connect(file->context,
-			pw_properties_copy(file->props), 0);
+			pw_properties_copy(props), 0);
 	if (file->core == NULL)
 		goto error_unlock;
 

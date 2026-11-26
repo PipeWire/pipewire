@@ -67,6 +67,7 @@ struct globals {
 		int (*dup)(int oldfd);
 		int (*close)(int fd);
 		int (*ioctl)(int fd, unsigned long request, void *arg);
+		int (*ioctl_time64)(int fd, unsigned long request, void *arg);
 		void *(*mmap)(void *addr, size_t length, int prot,
 				int flags, int fd, off64_t offset);
 		int (*munmap)(void *addr, size_t length);
@@ -198,6 +199,7 @@ static void initialize_globals(void)
 	globals.old_fops.dup = dlsym(RTLD_NEXT, "dup");
 	globals.old_fops.close = dlsym(RTLD_NEXT, "close");
 	globals.old_fops.ioctl = dlsym(RTLD_NEXT, "ioctl");
+	globals.old_fops.ioctl_time64 = dlsym(RTLD_NEXT, "__ioctl_time64");
 	globals.old_fops.mmap = dlsym(RTLD_NEXT, "mmap64");
 	if (globals.old_fops.mmap == NULL)
 		globals.old_fops.mmap = dlsym(RTLD_NEXT, "mmap");
@@ -2505,16 +2507,9 @@ static int vidioc_s_ctrl(struct file *file, struct v4l2_control *arg)
 	return 0;
 }
 
-int pw_v4l2_ioctl(int fd, unsigned long int request, void *arg)
+static int do_ioctl(struct file *file, uint32_t flags, int fd, unsigned long request, void *arg)
 {
 	int res;
-	struct file *file;
-	uint32_t flags;
-
-	initialize();
-
-	if ((file = find_file(fd, &flags)) == NULL)
-		return globals.old_fops.ioctl(fd, request, arg);
 
 #if defined(_IOC_DIR)
 	if (arg == NULL && (_IOC_DIR(request) & (_IOC_WRITE | _IOC_READ))) {
@@ -2612,6 +2607,32 @@ done:
 	unref_file(file);
 
 	return res;
+}
+
+int pw_v4l2_ioctl(int fd, unsigned long int request, void *arg)
+{
+	struct file *file;
+	uint32_t flags;
+
+	initialize();
+
+	if ((file = find_file(fd, &flags)) == NULL)
+		return globals.old_fops.ioctl(fd, request, arg);
+
+	return do_ioctl(file, flags, fd, request, arg);
+}
+
+int pw_v4l2_ioctl_time64(int fd, unsigned long int request, void *arg)
+{
+	struct file *file;
+	uint32_t flags;
+
+	initialize();
+
+	if ((file = find_file(fd, &flags)) == NULL)
+		return globals.old_fops.ioctl_time64(fd, request, arg);
+
+	return do_ioctl(file, flags, fd, request, arg);
 }
 
 void *pw_v4l2_mmap(void *addr, size_t length, int prot,

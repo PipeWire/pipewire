@@ -147,3 +147,10 @@ SPA_EXPORT int ioctl(int fd, unsigned long int request, ...)
 	extract_va_arg(void *, arg, request);
 	return pw_v4l2_ioctl(fd, request, arg);
 }
+
+SPA_EXPORT int __ioctl_time64(int fd, unsigned long int request, ...)
+{
+	void *arg;
+	extract_va_arg(void *, arg, request);
+	return pw_v4l2_ioctl_time64(fd, request, arg);
+}

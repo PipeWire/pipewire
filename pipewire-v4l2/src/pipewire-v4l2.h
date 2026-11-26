@@ -2,7 +2,6 @@
 /* SPDX-FileCopyrightText: Copyright © 2021 Wim Taymans */
 /* SPDX-License-Identifier: MIT */
 
-#include <errno.h>
 #include <fcntl.h>
 
 #ifndef HAVE_OFF64_T

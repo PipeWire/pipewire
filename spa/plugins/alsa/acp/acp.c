@@ -1365,27 +1365,16 @@ static void init_jacks(pa_card *impl)
 		report_jack_state(jack->melem, 0);
 	}
 }
-static pa_device_port* find_port_with_eld_device(pa_card *impl, int device)
+static int port_eld_device(pa_card *impl, pa_device_port *p)
 {
-	void *state;
-	pa_device_port *p;
-
 	if (impl->use_ucm) {
-		PA_HASHMAP_FOREACH(p, impl->ports, state) {
-			pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(p);
-			pa_assert(data->eld_mixer_device_name);
-			if (device == data->eld_device)
-				return p;
-		}
+		pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(p);
+		return data->eld_device;
 	} else {
-		PA_HASHMAP_FOREACH(p, impl->ports, state) {
-			pa_alsa_port_data *data = PA_DEVICE_PORT_DATA(p);
-			pa_assert(data->path);
-			if (device == data->path->eld_device)
-				return p;
-		}
+		pa_alsa_port_data *data = PA_DEVICE_PORT_DATA(p);
+		pa_assert(data->path);
+		return data->path->eld_device;
 	}
-	return NULL;
 }
 
 static void acp_iec958_codec_mask_to_json(uint64_t codecs, char *buf, size_t maxsize)
@@ -1422,15 +1411,134 @@ static size_t iec958_codecs_from_json(const char *str, uint32_t *codecs, size_t 
 	return n_codecs;
 }
 
+static bool update_port_eld(pa_device_port *p, const pa_hdmi_eld *eld)
+{
+	const char *old_monitor_name, *old_product_id, *old_port_id, *old_iec958_codec_list, *old_channels, *old_position;
+	bool changed = false;
+
+	old_monitor_name = pa_proplist_gets(p->proplist, PA_PROP_DEVICE_PRODUCT_NAME);
+	if (eld->monitor_name[0] == '\0') {
+		changed |= old_monitor_name != NULL;
+		pa_proplist_unset(p->proplist, PA_PROP_DEVICE_PRODUCT_NAME);
+	} else {
+		changed |= (old_monitor_name == NULL) || (!spa_streq(old_monitor_name, eld->monitor_name));
+		pa_proplist_sets(p->proplist, PA_PROP_DEVICE_PRODUCT_NAME, eld->monitor_name);
+	}
+
+	old_product_id = pa_proplist_gets(p->proplist, ACP_KEY_HDMI_PRODUCT_ID);
+	if (eld->manufacturer[0] == '\0' && eld->product_id == 0) {
+		changed |= old_product_id != NULL;
+		pa_proplist_unset(p->proplist, ACP_KEY_HDMI_PRODUCT_ID);
+	} else {
+		char product_id[16];
+		snprintf(product_id, sizeof(product_id), "%s:%u", eld->manufacturer, eld->product_id);
+		changed |= (old_product_id == NULL) || (!spa_streq(old_product_id, product_id));
+		pa_proplist_sets(p->proplist, ACP_KEY_HDMI_PRODUCT_ID, product_id);
+	}
+
+	old_port_id = pa_proplist_gets(p->proplist, ACP_KEY_HDMI_PORT_ID);
+	if (eld->port_id == 0) {
+		changed |= old_port_id != NULL;
+		pa_proplist_unset(p->proplist, ACP_KEY_HDMI_PORT_ID);
+	} else {
+		char port_id[19];
+		snprintf(port_id, sizeof(port_id), "0x%016llx", (unsigned long long) eld->port_id);
+		changed |= (old_port_id == NULL) || (!spa_streq(old_port_id, port_id));
+		pa_proplist_sets(p->proplist, ACP_KEY_HDMI_PORT_ID, port_id);
+	}
+
+	old_iec958_codec_list = pa_proplist_gets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
+	if (eld->iec958_codecs == 0) {
+		changed |= old_iec958_codec_list != NULL;
+		pa_proplist_unset(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
+	} else {
+		char codecs[512];
+		acp_iec958_codec_mask_to_json(eld->iec958_codecs, codecs, sizeof(codecs));
+		changed |= (old_iec958_codec_list == NULL) || (!spa_streq(old_iec958_codec_list, codecs));
+		pa_proplist_sets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED, codecs);
+	}
+
+	old_channels = pa_proplist_gets(p->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED);
+	if (eld->lpcm_channels == 0) {
+		changed |= old_channels != NULL;
+		pa_proplist_unset(p->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED);
+	} else {
+		char channels[4];
+		snprintf(channels, sizeof(channels), "%u", eld->lpcm_channels);
+		changed |= (old_channels == NULL) || (!spa_streq(old_channels, channels));
+		pa_proplist_sets(p->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED, channels);
+	}
+
+	old_position = pa_proplist_gets(p->proplist, ACP_KEY_AUDIO_POSITION_DETECTED);
+	if (eld->speakers == 0 || eld->lpcm_channels == 0) {
+		changed |= old_position != NULL;
+		pa_proplist_unset(p->proplist, ACP_KEY_AUDIO_POSITION_DETECTED);
+	} else {
+		uint32_t positions[eld->lpcm_channels];
+		char position[eld->lpcm_channels * 8];
+		struct spa_strbuf b;
+		int i = 0;
+
+#define _ADD_CHANNEL_POSITION(pos)			\
+		{					\
+			if (i < eld->lpcm_channels)	\
+			positions[i++] = pos;		\
+		}
+
+		if (eld->speakers & 0x01) {
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_FL);
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_FR);
+		}
+		if (eld->speakers & 0x02) {
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_LFE);
+		}
+		if (eld->speakers & 0x04) {
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_FC);
+		}
+		if (eld->speakers & 0x08) {
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RL);
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RR);
+		}
+		/* The rest are out of order in order of what channels we would prefer to use/expose first */
+		if (eld->speakers & 0x40) {
+			/* Use SL/SR instead of RLC/RRC */
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_SL);
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_SR);
+		}
+		if (eld->speakers & 0x20) {
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RLC);
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RRC);
+		}
+		if (eld->speakers & 0x10) {
+			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RC);
+		}
+		while (i < eld->lpcm_channels)
+			positions[i++] = ACP_CHANNEL_UNKNOWN;
+
+		spa_strbuf_init(&b, position, sizeof(position));
+		spa_strbuf_append(&b, "[");
+		for (i = 0; i < eld->lpcm_channels; i++)
+			spa_strbuf_append(&b, "%s%s", i ? "," : "", channel_names[positions[i]]);
+		spa_strbuf_append(&b, "]");
+
+		changed |= (old_position == NULL) || (!spa_streq(old_position, position));
+		pa_proplist_sets(p->proplist, ACP_KEY_AUDIO_POSITION_DETECTED, position);
+	}
+
+	pa_proplist_as_dict(p->proplist, &p->port.props);
+
+	return changed;
+}
+
 static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 {
 	pa_card *impl = snd_mixer_elem_get_callback_private(melem);
 	snd_hctl_elem_t **_elem = snd_mixer_elem_get_private(melem), *elem;
 	int device;
-	const char *old_monitor_name, *old_product_id, *old_port_id, *old_iec958_codec_list, *old_channels, *old_position;
 	pa_device_port *p;
 	pa_hdmi_eld eld;
-	bool changed = false;
+	bool changed = false, found = false;
+	void *state;
 
 	pa_assert(_elem);
 	elem = *_elem;
@@ -1438,12 +1546,6 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 
 	if (mask == SND_CTL_EVENT_MASK_REMOVE)
 		return 0;
-
-	p = find_port_with_eld_device(impl, device);
-	if (p == NULL) {
-		pa_log_error("Invalid device changed in ALSA: %d", device);
-		return 0;
-	}
 
 	if (pa_alsa_get_hdmi_eld(elem, &eld) < 0)
 		memset(&eld, 0, sizeof(eld));
@@ -1457,116 +1559,17 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 			break;
 	}
 
-	old_monitor_name = pa_proplist_gets(p->proplist, PA_PROP_DEVICE_PRODUCT_NAME);
-	if (eld.monitor_name[0] == '\0') {
-		changed |= old_monitor_name != NULL;
-		pa_proplist_unset(p->proplist, PA_PROP_DEVICE_PRODUCT_NAME);
-	} else {
-		changed |= (old_monitor_name == NULL) || (!spa_streq(old_monitor_name, eld.monitor_name));
-		pa_proplist_sets(p->proplist, PA_PROP_DEVICE_PRODUCT_NAME, eld.monitor_name);
+	PA_HASHMAP_FOREACH(p, impl->ports, state) {
+		if (port_eld_device(impl, p) != device)
+			continue;
+		found = true;
+		changed |= update_port_eld(p, &eld);
+	}
+	if (!found) {
+		pa_log_error("Invalid device changed in ALSA: %d", device);
+		return 0;
 	}
 
-	old_product_id = pa_proplist_gets(p->proplist, ACP_KEY_HDMI_PRODUCT_ID);
-	if (eld.manufacturer[0] == '\0' && eld.product_id == 0) {
-		changed |= old_product_id != NULL;
-		pa_proplist_unset(p->proplist, ACP_KEY_HDMI_PRODUCT_ID);
-	} else {
-		char product_id[16];
-		snprintf(product_id, sizeof(product_id), "%s:%u", eld.manufacturer, eld.product_id);
-		changed |= (old_product_id == NULL) || (!spa_streq(old_product_id, product_id));
-		pa_proplist_sets(p->proplist, ACP_KEY_HDMI_PRODUCT_ID, product_id);
-	}
-
-	old_port_id = pa_proplist_gets(p->proplist, ACP_KEY_HDMI_PORT_ID);
-	if (eld.port_id == 0) {
-		changed |= old_port_id != NULL;
-		pa_proplist_unset(p->proplist, ACP_KEY_HDMI_PORT_ID);
-	} else {
-		char port_id[19];
-		snprintf(port_id, sizeof(port_id), "0x%016llx", (unsigned long long) eld.port_id);
-		changed |= (old_port_id == NULL) || (!spa_streq(old_port_id, port_id));
-		pa_proplist_sets(p->proplist, ACP_KEY_HDMI_PORT_ID, port_id);
-	}
-
-	old_iec958_codec_list = pa_proplist_gets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
-	if (eld.iec958_codecs == 0) {
-		changed |= old_iec958_codec_list != NULL;
-		pa_proplist_unset(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
-	} else {
-		char codecs[512];
-		acp_iec958_codec_mask_to_json(eld.iec958_codecs, codecs, sizeof(codecs));
-		changed |= (old_iec958_codec_list == NULL) || (!spa_streq(old_iec958_codec_list, codecs));
-		pa_proplist_sets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED, codecs);
-	}
-
-	old_channels = pa_proplist_gets(p->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED);
-	if (eld.lpcm_channels == 0) {
-		changed |= old_channels != NULL;
-		pa_proplist_unset(p->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED);
-	} else {
-		char channels[4];
-		snprintf(channels, sizeof(channels), "%u", eld.lpcm_channels);
-		changed |= (old_channels == NULL) || (!spa_streq(old_channels, channels));
-		pa_proplist_sets(p->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED, channels);
-	}
-
-	old_position = pa_proplist_gets(p->proplist, ACP_KEY_AUDIO_POSITION_DETECTED);
-	if (eld.speakers == 0 || eld.lpcm_channels == 0) {
-		changed |= old_position != NULL;
-		pa_proplist_unset(p->proplist, ACP_KEY_AUDIO_POSITION_DETECTED);
-	} else {
-		uint32_t positions[eld.lpcm_channels];
-		char position[eld.lpcm_channels * 8];
-		struct spa_strbuf b;
-		int i = 0;
-
-#define _ADD_CHANNEL_POSITION(pos)			\
-		{					\
-			if (i < eld.lpcm_channels)	\
-			positions[i++] = pos;		\
-		}
-
-		if (eld.speakers & 0x01) {
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_FL);
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_FR);
-		}
-		if (eld.speakers & 0x02) {
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_LFE);
-		}
-		if (eld.speakers & 0x04) {
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_FC);
-		}
-		if (eld.speakers & 0x08) {
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RL);
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RR);
-		}
-		/* The rest are out of order in order of what channels we would prefer to use/expose first */
-		if (eld.speakers & 0x40) {
-			/* Use SL/SR instead of RLC/RRC */
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_SL);
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_SR);
-		}
-		if (eld.speakers & 0x20) {
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RLC);
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RRC);
-		}
-		if (eld.speakers & 0x10) {
-			_ADD_CHANNEL_POSITION(ACP_CHANNEL_RC);
-		}
-		while (i < eld.lpcm_channels)
-			positions[i++] = ACP_CHANNEL_UNKNOWN;
-
-		spa_strbuf_init(&b, position, sizeof(position));
-		spa_strbuf_append(&b, "[");
-		for (i = 0; i < eld.lpcm_channels; i++)
-			spa_strbuf_append(&b, "%s%s", i ? "," : "", channel_names[positions[i]]);
-		spa_strbuf_append(&b, "]");
-
-		changed |= (old_position == NULL) || (!spa_streq(old_position, position));
-		pa_proplist_sets(p->proplist, ACP_KEY_AUDIO_POSITION_DETECTED, position);
-	}
-
-	pa_proplist_as_dict(p->proplist, &p->port.props);
 	update_encoder_profiles_available(impl, mask != 0);
 
 	if (changed && mask != 0 && impl->events && impl->events->props_changed)

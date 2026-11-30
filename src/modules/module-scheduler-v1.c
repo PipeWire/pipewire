@@ -212,12 +212,10 @@ static void check_runnable(struct pw_context *context, struct pw_impl_node *node
 	struct pw_impl_port *p;
 	struct pw_impl_link *l;
 	struct pw_impl_node *n;
+	bool pending = false;
 
 	pw_log_trace("node %p: '%s' always-process:%d runnable:%u active:%d", node,
 			node->name, node->always_process, node->runnable, node->active);
-
-	if (node->always_process && !node->runnable)
-		make_runnable(context, node);
 
 	spa_list_for_each(p, &node->output_ports, link) {
 		spa_list_for_each(l, &p->links, output_link) {
@@ -230,6 +228,7 @@ static void check_runnable(struct pw_context *context, struct pw_impl_node *node
 				continue;
 			/* explicitly prepare the link in case it was suspended */
 			pw_impl_link_prepare(l);
+			pending |= !l->prepared;
 			if (!l->prepared)
 				continue;
 			make_runnable(context, node);
@@ -244,12 +243,15 @@ static void check_runnable(struct pw_context *context, struct pw_impl_node *node
 			if (!n->active || !runnable_pair(p, l->output))
 				continue;
 			pw_impl_link_prepare(l);
+			pending |= !l->prepared;
 			if (!l->prepared)
 				continue;
 			make_runnable(context, node);
 			make_runnable(context, n);
 		}
 	}
+	if (node->always_process && !node->runnable && !pending)
+		make_runnable(context, node);
 }
 
 /* Follow all links and groups from node.

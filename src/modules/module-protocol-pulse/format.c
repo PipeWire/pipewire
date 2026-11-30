@@ -922,7 +922,7 @@ const struct spa_pod *format_info_build_param(struct spa_pod_builder *b, uint32_
 			errno = -res;
 			return NULL;
 		}
-		i.rate = res;
+		*rate = i.rate = res;
 		param = spa_format_audio_iec958_build(b, id, &i);
 		break;
 	}

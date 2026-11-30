@@ -316,7 +316,7 @@ static void on_zeroconf_added(void *data, const void *user_data, const struct sp
 		const char *port = spa_dict_lookup(info, PW_KEY_ZEROCONF_PORT);
 		if (address == NULL || port == NULL)
 			goto done;
-		pw_properties_setf(props, "pulse.server.address", " [%s]:%s",
+		pw_properties_setf(props, "pulse.server.address", "[%s]:%s",
 				address, port);
 	}
 

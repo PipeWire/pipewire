@@ -435,6 +435,64 @@ PWTEST(cancel_thread_while_dispatching)
 	return PWTEST_PASS;
 }
 
+struct nested_invoke_data {
+	struct pw_loop *l;
+	bool done;
+};
+
+static int nested_invoke_inner(struct spa_loop *loop, bool async, uint32_t seq,
+			       const void *d, size_t size, void *user_data)
+{
+	return 0;
+}
+
+static int nested_invoke_outer(struct spa_loop *loop, bool async, uint32_t seq,
+			       const void *d, size_t size, void *user_data)
+{
+	struct nested_invoke_data *data = user_data;
+
+	/* invoke on the loop we run in, as pw_stream_destroy() does */
+	pw_loop_invoke(data->l, nested_invoke_inner, 0, NULL, 0, false, NULL);
+
+	usleep(100 * 1000);
+	data->done = true;
+
+	return 42;
+}
+
+PWTEST(invoke_blocking_nested)
+{
+	static const struct spa_dict_item items[] = {
+		{ "thread-loop.start-signal", "true" },
+	};
+	static const struct spa_dict props = SPA_DICT_INIT_ARRAY(items);
+	struct nested_invoke_data data = { 0 };
+
+	pw_init(NULL, NULL);
+
+	struct pw_thread_loop *tl = pw_thread_loop_new("test", &props);
+	pwtest_ptr_notnull(tl);
+
+	data.l = pw_thread_loop_get_loop(tl);
+
+	/* invoke only when the thread runs the loop, before that it is done
+	 * in the calling thread */
+	pw_thread_loop_lock(tl);
+	pwtest_neg_errno_ok(pw_thread_loop_start(tl));
+	pw_thread_loop_wait(tl);
+	pw_thread_loop_unlock(tl);
+
+	pwtest_int_eq(pw_loop_invoke(data.l, nested_invoke_outer, 0, NULL, 0, true, &data), 42);
+	pwtest_bool_true(data.done);
+
+	pw_thread_loop_stop(tl);
+	pw_thread_loop_destroy(tl);
+
+	pw_deinit();
+
+	return PWTEST_PASS;
+}
+
 PWTEST_SUITE(support)
 {
 	pwtest_add(pwtest_loop_destroy2, PWTEST_NOARG);
@@ -443,6 +501,7 @@ PWTEST_SUITE(support)
 	pwtest_add(destroy_managed_source_before_dispatch, PWTEST_NOARG);
 	pwtest_add(destroy_managed_source_before_dispatch_recurse, PWTEST_NOARG);
 	pwtest_add(cancel_thread_while_dispatching, PWTEST_NOARG);
+	pwtest_add(invoke_blocking_nested, PWTEST_NOARG);
 
 	return PWTEST_PASS;
 }

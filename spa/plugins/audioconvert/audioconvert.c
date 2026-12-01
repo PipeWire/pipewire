@@ -213,6 +213,7 @@ struct dir {
 
 	unsigned int encode:1;
 	struct encoder encoder;
+	uint32_t encoder_latency;
 };
 
 struct stage_context {
@@ -1195,9 +1196,10 @@ static void recalc_latencies(struct impl *this, enum spa_direction direction)
 static void recalc_graph_latency(struct impl *impl)
 {
 	struct filter_graph *g;
-	struct dir *dir = &impl->dir[SPA_DIRECTION_REVERSE(impl->direction)];
+	struct dir *other = &impl->dir[SPA_DIRECTION_REVERSE(impl->direction)];
+	struct dir *dir = &impl->dir[impl->direction];
 	int32_t latency = impl->resample_report_latency ? impl->resample_latency : 0;
-	uint32_t rate = dir->format.info.raw.rate;
+	uint32_t rate = other->format.info.raw.rate;
 
 	if (latency > 0 && impl->direction == SPA_DIRECTION_INPUT && impl->resample.i_rate != 0)
 		latency = SPA_SCALE32(latency, impl->resample.o_rate, impl->resample.i_rate);
@@ -1205,8 +1207,12 @@ static void recalc_graph_latency(struct impl *impl)
 	spa_list_for_each(g, &impl->active_graphs, link)
 		latency += g->latency;
 
-	impl->latency_time = rate != 0 ?
-		SPA_SCALE32(latency, SPA_NSEC_PER_SEC, rate) : 0;
+	if (rate != 0) {
+		latency += SPA_SCALE32(dir->encoder_latency, dir->encoder.rate, rate);
+		impl->latency_time = SPA_SCALE32(latency, SPA_NSEC_PER_SEC, rate);
+	} else {
+		impl->latency_time = 0;
+	}
 
 	if (latency != impl->latency.rate) {
 		impl->latency.rate = latency;
@@ -2668,6 +2674,25 @@ static int setup_out_encode(struct impl *this)
 
 	return 0;
 }
+static inline uint32_t calc_gcd(uint32_t a, uint32_t b)
+{
+        while (b != 0) {
+                uint32_t temp = a;
+                a = b;
+                b = temp % b;
+        }
+        return a;
+}
+
+static void update_out_encode_latency(struct impl *this, uint32_t duration)
+{
+	struct dir *out = &this->dir[SPA_DIRECTION_OUTPUT];
+	if (!out->encode)
+		out->encoder_latency = 0;
+	else
+		out->encoder_latency = out->encoder.block_size -
+			calc_gcd(out->encoder.block_size, duration) + out->encoder.latency;
+}
 
 static uint32_t resample_update_rate_match(struct impl *this, bool passthrough, uint32_t size, uint32_t queued)
 {
@@ -2806,6 +2831,7 @@ static int setup_convert(struct impl *this)
 	if ((res = ensure_tmp(this)) < 0)
 		return res;
 
+	update_out_encode_latency(this, duration);
 	resample_update_rate_match(this, resample_is_passthrough(this), duration, 0);
 
 	this->setup = true;
@@ -4231,9 +4257,10 @@ static void run_dst_encode_stage(struct stage *s, struct stage_context *c)
 	void **out_datas = c->datas[s->out_idx];
 	const float **in_datas = (const float**)c->datas[s->in_idx];
 	struct dir *dir = &impl->dir[SPA_DIRECTION_OUTPUT];
+	int SPA_UNUSED res = 0;
 
-	encoder_process(&dir->encoder, out_datas[0], in_datas, c->n_samples);
-	spa_log_trace_fp(impl->log, "%p: output encode %d -> %d", impl, c->n_samples);
+	res = encoder_process(&dir->encoder, out_datas[0], in_datas, c->n_samples);
+	spa_log_trace_fp(impl->log, "%p: output encode %d -> %d", impl, c->n_samples, res);
 }
 static void add_dst_encode_stage(struct impl *impl, struct stage_context *ctx)
 {

@@ -246,6 +246,8 @@ int encoder_init(struct encoder *enc)
 	if ((res = av_frame_get_buffer(d->frame, 0)) < 0)
 		goto error;
 
+	enc->block_size = d->context->frame_size;
+	enc->latency = d->context->initial_padding;
 	enc->process = impl_encoder_process;
 	enc->free = impl_encoder_free;
 	return 0;

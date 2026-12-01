@@ -2076,13 +2076,17 @@ static int load_converter(struct impl *this, const struct spa_dict *info,
 
 	if (spa_streq(factory_name, SPA_NAME_AUDIO_CONVERT)) {
 		size_t size = spa_handle_factory_get_size(&spa_audioconvert_factory, &cinfo);
+		int res;
 
 		hnd_convert = calloc(1, size);
 		if (hnd_convert == NULL)
 			return -errno;
 
-		spa_handle_factory_init(&spa_audioconvert_factory,
-				hnd_convert, &cinfo, support, n_support);
+		if ((res = spa_handle_factory_init(&spa_audioconvert_factory,
+				hnd_convert, &cinfo, support, n_support)) < 0) {
+			free(hnd_convert);
+			return res;
+		}
 	} else if (this->ploader) {
 		hnd_convert = spa_plugin_loader_load(this->ploader, factory_name, &cinfo);
 		if (!hnd_convert)

@@ -1247,9 +1247,9 @@ static int setup_mixer(struct pw_impl_port *port, const struct spa_pod *param)
 	struct pw_context *context = port->node->context;
 
 	if ((res = spa_format_parse(param, &media_type, &media_subtype)) < 0)
-		return res;
+		goto invalid_format;
 
-	pw_log_debug("%p/%p: %s/%s", port->node, port,
+	pw_log_debug("%p/%p: parsed %s/%s", port->node, port,
 			spa_debug_type_find_name(spa_type_media_type, media_type),
 			spa_debug_type_find_name(spa_type_media_subtype, media_subtype));
 
@@ -1263,7 +1263,7 @@ static int setup_mixer(struct pw_impl_port *port, const struct spa_pod *param)
 				return res;
 
 			if (info.format != SPA_AUDIO_FORMAT_DSP_F32)
-				return -ENOTSUP;
+				goto not_supported;
 
 			fallback_lib = "audiomixer/libspa-audiomixer";
 			factory_name = SPA_NAME_AUDIO_MIXER_DSP;
@@ -1274,7 +1274,7 @@ static int setup_mixer(struct pw_impl_port *port, const struct spa_pod *param)
 			factory_name = SPA_NAME_AUDIO_MIXER;
 			break;
 		default:
-			return -ENOTSUP;
+			goto not_supported;
 		}
 		break;
 
@@ -1285,12 +1285,12 @@ static int setup_mixer(struct pw_impl_port *port, const struct spa_pod *param)
 			factory_name = SPA_NAME_CONTROL_MIXER;
 			break;
 		default:
-			return -ENOTSUP;
+			goto not_supported;
 		}
 		break;
 
 	default:
-		return -ENOTSUP;
+		goto not_supported;
 	}
 
 	n_items = 0;
@@ -1307,12 +1307,12 @@ static int setup_mixer(struct pw_impl_port *port, const struct spa_pod *param)
 	handle = pw_context_load_spa_handle(context, factory_name,
 			&SPA_DICT_INIT(items, n_items));
 	if (handle == NULL)
-		return -errno;
+		goto load_failed;
 
 	if ((res = spa_handle_get_interface(handle,
 					SPA_TYPE_INTERFACE_Node, &iface)) < 0) {
 		pw_unload_spa_handle(handle);
-		return res;
+		goto interface_failed;
 	}
 
 	pw_log_debug("mix node %s (%s) handle:%p iface:%p", factory_name, fallback_lib,
@@ -1321,8 +1321,25 @@ static int setup_mixer(struct pw_impl_port *port, const struct spa_pod *param)
 			PW_IMPL_PORT_MIX_FLAG_MULTI |
 			PW_IMPL_PORT_MIX_FLAG_NEGOTIATE);
 	port->mix_handle = handle;
-
 	return 0;
+
+invalid_format:
+	pw_log_warn("%p: can't parse format: %s", port, spa_strerror(res));
+	return res;
+not_supported:
+	pw_log_info("%p: mixer not supported for format %s/%s", port,
+			spa_debug_type_find_name(spa_type_media_type, media_type),
+			spa_debug_type_find_name(spa_type_media_subtype, media_subtype));
+	return -ENOTSUP;
+load_failed:
+	res = -errno;
+	pw_log_warn("%p: failed to load SPA handle for %s: %s", port,
+			factory_name, spa_strerror(res));
+	return res;
+interface_failed:
+	pw_log_warn("%p: failed to load SPA node interface: %s", port,
+			spa_strerror(res));
+	return res;
 }
 
 SPA_EXPORT
@@ -2292,7 +2309,7 @@ int pw_impl_port_set_param(struct pw_impl_port *port, uint32_t id, uint32_t flag
 		    id == SPA_PARAM_Format && param != NULL &&
 		    !SPA_FLAG_IS_SET(port->flags, PW_IMPL_PORT_FLAG_NO_MIXER)) {
 			if (setup_mixer(port, param) < 0)
-				pw_log_warn("can't setup mixer");
+				pw_log_debug("can't setup mixer");
 		}
 
 		spa_list_for_each(mix, &port->mix_list, link) {

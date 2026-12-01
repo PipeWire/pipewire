@@ -266,14 +266,18 @@ SPA_API_STRING float spa_strtof(const char *str, char **endptr)
 {
 #ifndef __LOCALE_C_ONLY
 	static locale_t locale = NULL;
+#ifndef __NetBSD__
+	locale_t prev;
+	float v;
+#endif
 
 	if (SPA_UNLIKELY(locale == NULL))
 		locale = newlocale(LC_ALL_MASK, "C", NULL);
 #ifdef __NetBSD__
 	return strtof_l(str, endptr, locale);
 #else
-	locale_t prev = uselocale(locale);
-	float v = strtof(str, endptr);
+	prev = uselocale(locale);
+	v = strtof(str, endptr);
 	uselocale(prev);
 	return v;
 #endif
@@ -317,14 +321,18 @@ SPA_API_STRING double spa_strtod(const char *str, char **endptr)
 {
 #ifndef __LOCALE_C_ONLY
 	static locale_t locale = NULL;
+#ifndef __NetBSD__
+	locale_t prev;
+	double v;
+#endif
 
 	if (SPA_UNLIKELY(locale == NULL))
 		locale = newlocale(LC_ALL_MASK, "C", NULL);
 #ifdef __NetBSD__
 	return strtod_l(str, endptr, locale);
 #else
-	locale_t prev = uselocale(locale);
-	double v = strtod(str, endptr);
+	prev = uselocale(locale);
+	v = strtod(str, endptr);
 	uselocale(prev);
 	return v;
 #endif

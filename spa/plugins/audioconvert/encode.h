@@ -16,6 +16,9 @@ struct encoder {
 	struct spa_log *log;
 
 	uint32_t flags;
+#define ENCODER_CODEC_NONE	0
+#define ENCODER_CODEC_AC3	1
+#define ENCODER_CODEC_DTS	2
 	uint32_t codec;
 	uint32_t rate;
 	uint32_t n_channels;

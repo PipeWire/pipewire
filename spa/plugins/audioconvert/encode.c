@@ -13,7 +13,6 @@
 #include <spa/support/log.h>
 #include <spa/utils/defs.h>
 
-#include "fmt-ops.h"
 #include "encode.h"
 
 
@@ -48,7 +47,7 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 		const float * SPA_RESTRICT src[], uint32_t n_samples)
 {
 	struct encoder_data *d = enc->data;
-	uint32_t i, j, p_bytes, frame_size = d->frame_size;
+	uint32_t i, p_bytes, frame_size = d->frame_size;
 	int res;
 #if __BYTE_ORDER == __LITTLE_ENDIAN
 	int o0 = 1, o1 = 0, o2 = 3, o3 = 2, o4 = 5, o5 = 4, o6 = 7, o7 = 6;
@@ -57,25 +56,23 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 #endif
 
 	switch (enc->codec) {
-	case 0:
+	case ENCODER_CODEC_AC3:
 		for (i = 0; i < enc->n_channels; i++) {
 			float *s = SPA_PTROFF(src[i], offs * sizeof(float), float);
 			void *t = SPA_PTROFF(d->frame->extended_data[i], d->queued * sizeof(float), void);
 			memcpy(t, s, n_samples * sizeof(float));
 		}
 		break;
-	case 1:
+	case ENCODER_CODEC_DTS:
 	{
 		int32_t *t = SPA_PTROFF(d->frame->data[0],
 				d->queued * sizeof(int32_t) * enc->n_channels, int32_t);
-		for (i = 0; i < n_samples; i++) {
-			for (j = 0; j < enc->n_channels; j++) {
-				float *s = SPA_PTROFF(src[j], (offs + i) * sizeof(float), float);
-				*t++ = F32_TO_S32(*s);
-			}
-		}
+		int32_t *s = SPA_PTROFF(src[0], offs * sizeof(int32_t) * enc->n_channels, int32_t);
+		memcpy(t, s, n_samples * sizeof(int32_t) * enc->n_channels);
 		break;
 	}
+	default:
+		return -EINVAL;
 	}
 
 	d->queued += n_samples;
@@ -105,11 +102,11 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 		b[o3] = 0x1f;
 
 		switch (enc->codec) {
-		case 0:
+		case ENCODER_CODEC_AC3:
 			b[o4] = p[5] & 7; /* bsmod */
 			b[o5] = 0x01; /* data type */
 			break;
-		case 1:
+		case ENCODER_CODEC_DTS:
 			b[o4] = 0;
 			b[o5] = 11 + (d->frame_size / 1024);
 			break;
@@ -169,7 +166,7 @@ int encoder_init(struct encoder *enc)
 	enc->data = d;
 
 	switch (enc->codec) {
-	case 0:
+	case ENCODER_CODEC_AC3:
 		switch (enc->n_channels) {
 		case 2:
 			layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;
@@ -186,7 +183,7 @@ int encoder_init(struct encoder *enc)
 		sample_fmt = AV_SAMPLE_FMT_FLTP;
 		codec = AV_CODEC_ID_AC3;
 		break;
-	case 1:
+	case ENCODER_CODEC_DTS:
 		switch (enc->n_channels) {
 		case 2:
 			layout = (AVChannelLayout)AV_CHANNEL_LAYOUT_STEREO;

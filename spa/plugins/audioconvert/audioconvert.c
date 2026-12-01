@@ -3458,19 +3458,22 @@ static int port_set_format_audio(struct impl *this,
 			spa_log_error(this->log, "can't parse format %s", spa_strerror(res));
 			return res;
 		}
+		info->media_subtype = SPA_MEDIA_SUBTYPE_raw;
+
+		/* let the format converter output the right format for the
+		 * codec. */
 		switch (iinfo.codec) {
 		case SPA_AUDIO_IEC958_CODEC_AC3:
-			dir->encoder.codec = 0;
+			dir->encoder.codec = ENCODER_CODEC_AC3;
+			info->info.raw.format = SPA_AUDIO_FORMAT_F32P;
 			break;
 		case SPA_AUDIO_IEC958_CODEC_DTS:
-			dir->encoder.codec = 1;
+			dir->encoder.codec = ENCODER_CODEC_DTS;
+			info->info.raw.format = SPA_AUDIO_FORMAT_S32;
 			break;
 		default:
 			return -EINVAL;
 		}
-		/* pretent we output raw F32 planar */
-		info->media_subtype = SPA_MEDIA_SUBTYPE_raw;
-		info->info.raw.format = SPA_AUDIO_FORMAT_DSP_F32;
 		info->info.raw.rate = iinfo.rate;
 		info->info.raw.channels = this->iec958_layout.n_channels;
 		memcpy(info->info.raw.position, this->iec958_layout.position,

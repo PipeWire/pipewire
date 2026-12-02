@@ -4856,6 +4856,15 @@ static int setup_asha_transport(struct spa_bt_remote_endpoint *remote_endpoint, 
 
 	transport = spa_bt_transport_find(monitor, remote_endpoint->transport_path);
 	if (transport != NULL) {
+		if (transport->profile == SPA_BT_PROFILE_ASHA_SINK &&
+				transport->device == remote_endpoint->device &&
+				(remote_endpoint->device->connected_profiles & SPA_BT_PROFILE_ASHA_SINK) &&
+				transport->media_codec == codec &&
+				spa_streq(transport->remote_endpoint_path, remote_endpoint->path) &&
+				transport->hisyncid == remote_endpoint->hisyncid &&
+				transport->asha_right_side == remote_endpoint->asha_right_side)
+			return 0;
+
 		spa_log_debug(monitor->log, "transport %p: free %s",
 			transport, transport->path);
 		spa_bt_transport_free(transport);

@@ -1643,7 +1643,7 @@ static inline void copy_position(struct filter *impl)
 	struct spa_io_position *p = impl->this.node->rt.position;
 
 	if (SPA_UNLIKELY(p != NULL)) {
-        	SPA_SEQ_WRITE(impl->seq);
+		SPA_SEQ_WRITE(impl->seq);
 		impl->time.now = p->clock.nsec;
 		impl->time.rate = p->clock.rate;
 		if (SPA_UNLIKELY(impl->clock_id != p->clock.id)) {
@@ -1653,7 +1653,7 @@ static inline void copy_position(struct filter *impl)
 		impl->time.ticks = p->clock.position - impl->base_pos;
 		impl->time.delay = 0;
 		impl->quantum = p->clock.duration;
-        	SPA_SEQ_WRITE(impl->seq);
+		SPA_SEQ_WRITE(impl->seq);
 	}
 }
 
@@ -2737,6 +2737,27 @@ static const struct spa_node_events convert_events = {
 	.result = convert_result,
 };
 
+static int find_format(struct filter *impl,
+		const struct spa_pod **params, uint32_t n_params,
+                uint32_t *media_type, uint32_t *media_subtype)
+{
+        int res = -ENOENT;
+	uint32_t i;
+
+	for (i = 0; i < n_params; i++) {
+		if ((res = spa_format_parse(params[i], media_type, media_subtype)) < 0)
+			continue;
+
+		pw_log_info("%p: %s/%s", impl,
+			spa_debug_type_find_name(spa_type_media_type, *media_type),
+			spa_debug_type_find_name(spa_type_media_subtype, *media_subtype));
+		break;
+	}
+	if (res < 0)
+		pw_log_warn("%p: can't get format: %s", impl, spa_strerror(res));
+	return res;
+}
+
 SPA_EXPORT
 void *pw_filter_add_port(struct pw_filter *filter,
 		enum pw_direction direction,
@@ -2747,7 +2768,8 @@ void *pw_filter_add_port(struct pw_filter *filter,
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
 	struct stream *s;
-	const char *str;
+	const char *str, *factory_name = NULL, *class = NULL;
+	int res;
 
 	ensure_loop(impl->main_loop, return NULL);
 
@@ -2825,27 +2847,42 @@ void *pw_filter_add_port(struct pw_filter *filter,
 		else
 			goto error_free;
 
-		alloc_port(impl, s, direction, 0);
 	} else {
-		void *iface;
-		int res;
+		uint32_t media_type, media_subtype;
 
-		if (((str = pw_properties_get(props, PW_KEY_MEDIA_CLASS)) == NULL)) {
-			pw_properties_setf(props, PW_KEY_MEDIA_CLASS, "Stream/%s/Audio",
-					direction == PW_DIRECTION_INPUT ? "Input" : "Output");
+		res = find_format(impl, params, n_params, &media_type, &media_subtype);
+		if (res >= 0) {
+			switch (media_type) {
+			case SPA_MEDIA_TYPE_audio:
+				if (pw_properties_get(props, "resample.prefill") == NULL)
+					pw_properties_set(props, "resample.prefill", "true");
+				factory_name = SPA_NAME_AUDIO_CONVERT;
+				class = "Audio";
+				break;
+			case SPA_MEDIA_TYPE_video:
+				factory_name = pw_properties_get(props, "video.converter");
+				class = "Video";
+				break;
+			default:
+				break;
+			}
 		}
-
-		if (pw_properties_get(props, "resample.prefill") == NULL)
-	                pw_properties_set(props, "resample.prefill", "true");
-
+	}
+	if (factory_name != NULL) {
+		void *iface;
+		/* we are a stream, make a converter */
+		if (((str = pw_properties_get(props, PW_KEY_MEDIA_CLASS)) == NULL)) {
+			pw_properties_setf(props, PW_KEY_MEDIA_CLASS, "Stream/%s/%s",
+					direction == PW_DIRECTION_INPUT ? "Input" : "Output",
+					class);
+		}
                 pw_properties_set(props, "convert.direction",
 				direction == SPA_DIRECTION_INPUT ? "output" : "input");
 		pw_properties_setf(props, "clock.quantum-limit", "%u",
 			impl->context->settings.clock_quantum_limit);
 
-		/* we are a stream, make a converter */
 		s->hnd_convert = pw_context_load_spa_handle(impl->context,
-			SPA_NAME_AUDIO_CONVERT, &props->dict);
+				factory_name, &props->dict);
 
 		pw_properties_set(props, "clock.quantum-limit", NULL);
 
@@ -2865,6 +2902,8 @@ void *pw_filter_add_port(struct pw_filter *filter,
 				&convert_events, s);
 
 		link_io(impl, s);
+	} else {
+		alloc_port(impl, s, direction, 0);
 	}
 
 	/* then override with user provided if any */

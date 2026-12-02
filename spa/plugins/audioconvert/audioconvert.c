@@ -2674,6 +2674,7 @@ static int setup_out_encode(struct impl *this)
 
 	return 0;
 }
+
 static inline uint32_t calc_gcd(uint32_t a, uint32_t b)
 {
         while (b != 0) {
@@ -4989,8 +4990,11 @@ impl_init(const struct spa_handle_factory *factory,
 			spa_atou32(s, &this->gaps.order, 0);
 		else if (spa_streq(k, "predict.threshold"))
 			spa_atod(s, &this->gaps.threshold);
-		else if (spa_streq(k, "iec958.codec"))
-			this->iec958_codec = spa_type_audio_iec958_codec_from_short_name(s);
+		else if (spa_streq(k, "iec958.codec")) {
+			uint32_t codec = spa_type_audio_iec958_codec_from_short_name(s);
+			if (encoder_enabled(codec))
+				this->iec958_codec = codec;
+		}
 		else if (spa_streq(k, "iec958.rate"))
 			spa_atou32(s, &this->iec958_rate, 0);
 		else if (spa_streq(k, "iec958.layout"))

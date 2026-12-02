@@ -156,19 +156,16 @@ resample_native_precomp_h = custom_target(
   ] + precomptuples
 )
 
+audioconvert_deps = [ spa_dep ]
 if avcodec_dep.found() and avutil_dep.found()
-  audioconvert_ffmpeg = static_library('audioconvert_ffmpeg',
-    ['encode.c' ],
-    dependencies : [ spa_dep, avcodec_dep, avutil_dep ],
-    install : false
-    )
   simd_cargs += '-D HAVE_AUDIOCONVERT_FFMPEG'
-  simd_dependencies += audioconvert_ffmpeg
+  audioconvert_deps += [ avcodec_dep, avutil_dep ]
 endif
 
 audioconvert_lib = static_library('audioconvert',
   ['fmt-ops.c',
     'channelmix-ops.c',
+    'encode.c',
     'gaps-ops.c',
     'peaks-ops.c',
     resample_native_precomp_h,
@@ -179,7 +176,7 @@ audioconvert_lib = static_library('audioconvert',
   c_args : [ simd_cargs, '-O3'],
   link_with : simd_dependencies,
   include_directories : [configinc],
-  dependencies : [ spa_dep ],
+  dependencies : audioconvert_deps,
   install : false
   )
 audioconvert_dep = declare_dependency(link_with: audioconvert_lib)

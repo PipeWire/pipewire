@@ -5,16 +5,18 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <errno.h>
 
+#include <spa/utils/defs.h>
+
+#include "encode.h"
+
+#ifdef HAVE_AUDIOCONVERT_FFMPEG
 #include <libavcodec/avcodec.h>
 
 #include <spa/param/audio/format-utils.h>
 #include <spa/support/cpu.h>
 #include <spa/support/log.h>
-#include <spa/utils/defs.h>
-
-#include "encode.h"
-
 
 #define AC3_ENC_FRAME_SAMPLES	1536u
 #define DTS_ENC_FRAME_SAMPLES	512u
@@ -260,3 +262,17 @@ invalid:
 	impl_encoder_free(enc);
 	return res;
 }
+bool encoder_enabled(uint32_t codec)
+{
+	return true;
+}
+#else
+bool encoder_enabled(uint32_t codec)
+{
+	return false;
+}
+int encoder_init(struct encoder *enc)
+{
+	return -ENOTSUP;
+}
+#endif

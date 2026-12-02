@@ -6,7 +6,6 @@
 #include <stdio.h>
 
 #include <spa/utils/defs.h>
-#include <spa/param/audio/raw.h>
 
 struct encoder {
 	uint32_t cpu_flags;
@@ -32,6 +31,7 @@ struct encoder {
 	void *data;
 };
 
+bool encoder_enabled(uint32_t codec);
 int encoder_init(struct encoder *enc);
 
 #define encoder_process(enc,...)	(enc)->process(enc, __VA_ARGS__)

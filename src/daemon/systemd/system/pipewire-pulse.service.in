@@ -14,6 +14,8 @@ Type=simple
 AmbientCapabilities=CAP_SYS_NICE
 ExecStart=@PW_PULSE_BINARY@
 Restart=on-failure
+RuntimeDirectory=pulse
+RuntimeDirectoryPreserve=yes
 User=pipewire
 Environment=PIPEWIRE_RUNTIME_DIR=%t/pipewire
 Environment=PULSE_RUNTIME_PATH=%t/pulse

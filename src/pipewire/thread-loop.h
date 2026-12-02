@@ -27,9 +27,9 @@ extern "C" {
  *
  * \section sec_thread_loop_create Creation
  *
- * A \ref pw_thread_loop object is created using pw_thread_loop_new().
- * The \ref pw_loop to wrap must be given as an argument along with the name
- * for the thread that will be spawned.
+ * A \ref pw_thread_loop object is created using pw_thread_loop_new() or
+ * pw_thread_loop_new_full(). The wrapped \ref pw_loop can be retrieved using
+ * pw_thread_loop_get_loop().
  *
  * After allocating the object, the thread must be started with
  * pw_thread_loop_start()

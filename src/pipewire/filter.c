@@ -677,7 +677,8 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struc
 			update_port_config(impl, stream, SPA_PARAM_Format, id);
 		break;
 	}
-	emit_stream_info(impl, stream, false);
+	if (stream != NULL)
+		emit_stream_info(impl, stream, false);
 	emit_node_info(impl, false);
 
 	return res;
@@ -2316,12 +2317,13 @@ SPA_EXPORT
 int pw_filter_update_properties(struct pw_filter *filter, void *port_data, const struct spa_dict *dict)
 {
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
-	struct stream *stream = SPA_CONTAINER_OF(port_data, struct stream, user_data);
 	int changed = 0;
 
 	ensure_loop(impl->main_loop, return -EIO);
 
 	if (port_data) {
+		struct stream *stream = SPA_CONTAINER_OF(port_data, struct stream, user_data);
+
 		changed = pw_properties_update(stream->props, dict);
 		stream->info.props = &stream->props->dict;
 		if (changed > 0) {
@@ -2944,7 +2946,8 @@ int pw_filter_update_params(struct pw_filter *filter,
 	if (res < 0)
 		return res;
 
-	emit_stream_info(impl, stream, false);
+	if (stream != NULL)
+		emit_stream_info(impl, stream, false);
 	emit_node_info(impl, false);
 
 	return res;

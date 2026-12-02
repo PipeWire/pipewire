@@ -1402,19 +1402,7 @@ static void acp_iec958_codec_mask_to_json(uint64_t codecs, char *buf, size_t max
 		spa_strbuf_append(&b, "]");
 }
 
-void acp_iec958_codecs_to_json(const uint32_t *codecs, size_t n_codecs, char *buf, size_t maxsize)
-{
-	struct spa_strbuf b;
-
-	spa_strbuf_init(&b, buf, maxsize);
-	spa_strbuf_append(&b, "[");
-	for (size_t i = 0; i < n_codecs; ++i)
-		spa_strbuf_append(&b, "%s\"%s\"", (i ? "," : ""),
-				spa_type_audio_iec958_codec_to_short_name(codecs[i]));
-	spa_strbuf_append(&b, "]");
-}
-
-size_t acp_iec958_codecs_from_json(const char *str, uint32_t *codecs, size_t max_codecs)
+static size_t iec958_codecs_from_json(const char *str, uint32_t *codecs, size_t max_codecs)
 {
 	struct spa_json it;
 	char v[256];
@@ -2224,7 +2212,7 @@ static int device_enable(pa_card *impl, pa_alsa_mapping *mapping, pa_alsa_device
 	while ((p = pa_hashmap_iterate(dev->ports, &state, NULL))) {
 		const char *codecs = pa_proplist_gets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
 		if (codecs) {
-			dev->device.n_codecs = acp_iec958_codecs_from_json(codecs, dev->device.codecs,
+			dev->device.n_codecs = iec958_codecs_from_json(codecs, dev->device.codecs,
 									   ACP_N_ELEMENTS(dev->device.codecs));
 		}
 

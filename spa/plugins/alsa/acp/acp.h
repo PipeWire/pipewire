@@ -274,7 +274,7 @@ struct acp_card_profile {
 #define ACP_PROFILE_SAVE	(1<<2)		/* if the profile needs saving */
 #define ACP_PROFILE_PRO		(1<<3)		/* the Pro profile */
 #define ACP_PROFILE_HIDDEN	(1<<4)		/* don't show the profile */
-#define ACP_PROFILE_ENCODER	(1<<5)	/* PipeWire encoder profile */
+#define ACP_PROFILE_ENCODER	(1<<5)		/* encoder profile */
 	uint32_t flags;
 
 	const char *name;
@@ -345,9 +345,6 @@ typedef void (*acp_log_func) (void *data,
 
 void acp_set_log_func(acp_log_func, void *data);
 void acp_set_log_level(int level);
-
-void acp_iec958_codecs_to_json(const uint32_t *codecs, size_t n_codecs, char *buf, size_t maxsize);
-size_t acp_iec958_codecs_from_json(const char *str, uint32_t *codecs, size_t max_codecs);
 
 #ifdef __cplusplus
 }

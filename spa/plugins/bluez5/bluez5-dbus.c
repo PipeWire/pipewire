@@ -2663,6 +2663,13 @@ static bool device_set_update_leader(struct spa_bt_set_membership *set)
 		if (!bap_duplex && !is_asha)
 			continue;
 
+		/* ASHA has no rank requirement. Keep a connected leader so that a
+		 * lower-ranked ear joining does not replace the public combine sink. */
+		if (is_asha && s->leader) {
+			leader = s;
+			break;
+		}
+
 		if (leader == NULL || s->rank < leader->rank ||
 				(s->rank == leader->rank && s->leader))
 			leader = s;

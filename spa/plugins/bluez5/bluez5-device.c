@@ -638,7 +638,13 @@ static void emit_device_set_node(struct impl *this, uint32_t id)
 
 	/* Form channel map from members */
 	node->n_channels = 0;
-	for (i = 0; i < n_members; ++i) {
+	if (this->profile == DEVICE_PROFILE_ASHA) {
+		/* Keep the public format and member rules stable while either ear is absent. */
+		node->n_channels = 2;
+		node->channels[0] = SPA_AUDIO_CHANNEL_FL;
+		node->channels[1] = SPA_AUDIO_CHANNEL_FR;
+	}
+	for (i = 0; this->profile != DEVICE_PROFILE_ASHA && i < n_members; ++i) {
 		struct spa_bt_transport *t = members[i].transport;
 		unsigned int j;
 
@@ -667,7 +673,13 @@ static void emit_device_set_node(struct impl *this, uint32_t id)
 	/* Produce member info json */
 	spa_strbuf_init(&json, members_json, sizeof(members_json));
 	spa_strbuf_append(&json, "[");
-	for (i = 0; i < n_members; ++i) {
+	if (this->profile == DEVICE_PROFILE_ASHA) {
+		spa_strbuf_append(&json,
+			"{\"object.path\":\"%s/left\",\"channels\":[\"FL\"]},"
+			"{\"object.path\":\"%s/right\",\"channels\":[\"FR\"]}",
+			this->device_set.path, this->device_set.path);
+	}
+	for (i = 0; this->profile != DEVICE_PROFILE_ASHA && i < n_members; ++i) {
 		struct spa_bt_transport *t = members[i].transport;
 		uint32_t member_id = members[i].id;
 		char object_path[512];
@@ -750,6 +762,8 @@ static void emit_node(struct impl *this, struct spa_bt_transport *t,
 		items[n_items] = SPA_DICT_ITEM_INIT("api.bluez5.a2dp-duplex", "true");
 		n_items++;
 	}
+	if (!in_device_set && this->profile == DEVICE_PROFILE_ASHA && this->device_set.path)
+		items[n_items++] = SPA_DICT_ITEM_INIT("api.bluez5.set", this->device_set.path);
 	if (in_device_set) {
 		items[n_items] = SPA_DICT_ITEM_INIT("api.bluez5.set", this->device_set.path);
 		n_items++;
@@ -759,6 +773,9 @@ static void emit_node(struct impl *this, struct spa_bt_transport *t,
 		/* object.path can be used in match rules with only basic node props */
 		spa_scnprintf(object_path, sizeof(object_path), "%s/%s-%d",
 				this->device_set.path, device->address, id);
+		if (this->profile == DEVICE_PROFILE_ASHA)
+			spa_scnprintf(object_path, sizeof(object_path), "%s/%s",
+				this->device_set.path, t->asha_right_side ? "right" : "left");
 		items[n_items] = SPA_DICT_ITEM_INIT("object.path", object_path);
 		n_items++;
 	}
@@ -1013,6 +1030,8 @@ static void device_set_clear(struct impl *impl, struct device_set *set)
 		set->source[i].impl = impl;
 }
 
+static void device_set_update_volumes(struct node *node);
+
 static void device_set_volume_changed(void *data)
 {
 	struct device_set_member *member = data;
@@ -1034,6 +1053,13 @@ static void device_set_volume_changed(void *data)
 	t_volume = &member->transport->volumes[volume_id];
 	if (!t_volume->active)
 		return;
+
+	/* ASHA has no remote volume notifications; acquisition reports our cache. */
+	if (member->transport->profile & SPA_BT_PROFILE_ASHA_SINK) {
+		device_set_update_volumes(node);
+		emit_volume(impl, node);
+		return;
+	}
 
 	spa_log_debug(impl->log, "%p device set changed hw volume %d %f", impl, volume_id, t_volume->volume);
 
@@ -1120,8 +1146,6 @@ static void device_set_update_asha(struct impl *this, struct device_set *dset)
 					break;
 
 				active = true;
-				dset->leader = set->leader = t->asha_right_side;
-				dset->path = strdup(set->path);
 				dset->sink[dset->sinks].impl = this;
 				dset->sink[dset->sinks].transport = t;
 				dset->sink[dset->sinks].id = sink_id;
@@ -1135,6 +1159,10 @@ static void device_set_update_asha(struct impl *this, struct device_set *dset)
 				++num_devices;
 		}
 
+		dset->leader = set->leader;
+		if (dset->sinks > 0)
+			dset->path = strdup(set->path);
+
 		if (dset == &this->device_set)
 			spa_log_debug(this->log, "%p: %s belongs to ASHA set %s leader:%d", this,
 					device->path, set->path, set->leader);
@@ -1143,7 +1171,7 @@ static void device_set_update_asha(struct impl *this, struct device_set *dset)
 			break;
 	}
 
-	dset->sink_enabled = dset->path && (dset->sinks > 1);
+	dset->sink_enabled = dset->path && (dset->sinks > 0);
 }
 
 static void device_set_update_bap(struct impl *this, struct device_set *dset)
@@ -1327,6 +1355,7 @@ static int emit_nodes(struct impl *this)
 	this->props.codec = 0;
 
 	device_set_update(this, &this->device_set, this->profile);
+	this->info.change_mask |= SPA_DEVICE_CHANGE_MASK_PROPS;
 
 	switch (this->profile) {
 	case DEVICE_PROFILE_OFF:
@@ -1499,11 +1528,20 @@ static const struct spa_dict_item info_items[] = {
 
 static void emit_info(struct impl *this, bool full)
 {
+	bool follower = this->profile == DEVICE_PROFILE_ASHA &&
+		this->device_set.sink_enabled && !this->device_set.leader;
+	struct spa_dict_item items[SPA_N_ELEMENTS(info_items) + 2];
+	memcpy(items, info_items, sizeof(info_items));
+	items[SPA_N_ELEMENTS(info_items)] = SPA_DICT_ITEM_INIT(
+		"api.bluez5.set.leader", follower ? "false" : "true");
+	items[SPA_N_ELEMENTS(info_items) + 1] = SPA_DICT_ITEM_INIT(
+		"api.bluez5.set", this->profile == DEVICE_PROFILE_ASHA &&
+		this->device_set.path ? this->device_set.path : "");
 	uint64_t old = full ? this->info.change_mask : 0;
 	if (full)
 		this->info.change_mask = this->info_all;
 	if (this->info.change_mask) {
-		this->info.props = &SPA_DICT_INIT_ARRAY(info_items);
+		this->info.props = &SPA_DICT_INIT_ARRAY(items);
 
 		spa_device_emit_info(&this->hooks, &this->info);
 		this->info.change_mask = old;
@@ -1802,6 +1840,39 @@ static void profiles_changed(void *userdata, uint32_t connected_change)
 	emit_info(this, false);
 }
 
+static bool device_set_refresh_asha(struct impl *this)
+{
+	struct device_set next = { .impl = this };
+	struct device_set *old = &this->device_set;
+	struct spa_bt_transport *before = NULL, *after = NULL;
+	bool retain;
+	unsigned int i;
+
+	if (this->profile != DEVICE_PROFILE_ASHA || !old->sink_enabled)
+		return false;
+
+	device_set_update(this, &next, this->profile);
+	for (i = 0; i < old->sinks; ++i)
+		if (old->sink[i].transport && old->sink[i].transport->device == this->bt_dev)
+			before = old->sink[i].transport;
+	for (i = 0; i < next.sinks; ++i)
+		if (next.sink[i].transport && next.sink[i].transport->device == this->bt_dev)
+			after = next.sink[i].transport;
+
+	retain = next.sink_enabled && old->leader == next.leader &&
+		spa_streq(old->path, next.path) && before && before == after;
+	device_set_clear(this, &next);
+	if (!retain)
+		return false;
+
+	/* The combine node already watches both side paths. Refresh only listeners
+	 * and volume targets; re-emitting nodes would reacquire the running ear. */
+	device_set_update(this, old, this->profile);
+	if (old->leader && this->nodes[DEVICE_ID_SINK_SET].active)
+		device_set_update_volumes(&this->nodes[DEVICE_ID_SINK_SET]);
+	return true;
+}
+
 static void device_set_changed(void *userdata)
 {
 	struct impl *this = userdata;
@@ -1820,8 +1891,10 @@ static void device_set_changed(void *userdata)
 
 	spa_log_debug(this->log, "%p: device set changed", this);
 
-	emit_remove_nodes(this);
-	emit_nodes(this);
+	if (!device_set_refresh_asha(this)) {
+		emit_remove_nodes(this);
+		emit_nodes(this);
+	}
 
 	this->info.change_mask |= SPA_DEVICE_CHANGE_MASK_PARAMS;
 	this->params[IDX_Profile].flags ^= SPA_PARAM_INFO_SERIAL;
@@ -2222,6 +2295,8 @@ static struct spa_pod *build_profile(struct impl *this, struct spa_pod_builder *
 		device_set_get_info(this, DEVICE_PROFILE_ASHA, &n_set_sink, &n_set_source);
 		if (n_set_sink >= 0)
 			n_sink = n_set_sink;
+		if (n_set_sink > 0)
+			playback[0] = DEVICE_ID_SINK_SET;
 		break;
 	}
 	case DEVICE_PROFILE_A2DP:
@@ -2551,6 +2626,7 @@ static bool profile_has_route(uint32_t profile, uint32_t route)
 	case DEVICE_PROFILE_ASHA:
 		switch (route) {
 		case ROUTE_OUTPUT:
+		case ROUTE_SET_OUTPUT:
 			return true;
 		}
 		break;
@@ -3077,7 +3153,7 @@ static void device_set_update_volumes(struct node *node)
 		struct spa_bt_transport *t = members[i].transport;
 		struct spa_bt_transport_volume *t_volume = t ? &t->volumes[volume_id] : NULL;
 
-		if (!t_volume || !t_volume->active)
+		if (!t_volume || !t_volume->active || !spa_bt_transport_volume_enabled(t))
 			goto soft_volume;
 	}
 
@@ -3091,7 +3167,8 @@ static void device_set_update_volumes(struct node *node)
 soft_volume:
 	/* Soft volume fallback */
 	for (i = 0; i < n_members; ++i)
-		spa_bt_transport_set_volume(members[i].transport, volume_id, 1.0f);
+		if (members[i].transport)
+			spa_bt_transport_set_volume(members[i].transport, volume_id, 1.0f);
 	node_update_soft_volumes(node, 1.0f);
 	return;
 }
@@ -3207,7 +3284,7 @@ static int apply_device_props(struct impl *this, struct node *node, struct spa_p
 	int changed = 0;
 	float volumes[MAX_CHANNELS];
 	uint32_t channels[MAX_CHANNELS];
-	uint32_t n_volumes = 0, SPA_UNUSED n_channels = 0;
+	uint32_t n_volumes = 0, n_channels = 0;
 	int64_t latency_offset = 0;
 
 	if (!spa_pod_is_object_type(props, SPA_TYPE_OBJECT_Props))
@@ -3246,6 +3323,20 @@ static int apply_device_props(struct impl *this, struct node *node, struct spa_p
 		}
 	}
 	if (n_volumes > 0) {
+		if (this->profile == DEVICE_PROFILE_ASHA && n_channels == n_volumes &&
+			node->n_channels > 0) {
+			float aligned[MAX_CHANNELS];
+			for (uint32_t i = 0; i < node->n_channels; i++) {
+				aligned[i] = volumes[i % n_volumes];
+				for (uint32_t j = 0; j < n_channels; j++)
+					if (node->channels[i] == channels[j]) {
+						aligned[i] = volumes[j];
+						break;
+					}
+			}
+			n_volumes = node->n_channels;
+			memcpy(volumes, aligned, n_volumes * sizeof(float));
+		}
 		int res = node_set_volume(this, node, volumes, n_volumes);
 		if (res > 0)
 			++changed;

@@ -367,6 +367,12 @@ static const struct object_info module_info = {
 	.destroy = module_destroy,
 };
 
+static bool card_is_hidden(const struct spa_dict *props)
+{
+	const char *leader = spa_dict_lookup(props, "api.bluez5.set.leader");
+	return leader != NULL && !spa_atob(leader);
+}
+
 /* device */
 static void device_event_info(void *data, const struct pw_device_info *info)
 {
@@ -384,7 +390,12 @@ static void device_event_info(void *data, const struct pw_device_info *info)
 	o->params = info->params;
 
 	if (info->change_mask & PW_DEVICE_CHANGE_MASK_PROPS) {
+		bool was_card = pw_manager_object_is_card(&o->this);
+		if (!o->creating && was_card && card_is_hidden(info->props))
+			manager_emit_removed(o->manager, &o->this);
 		pw_properties_update(o->this.props, info->props);
+		if (!o->creating && !was_card && pw_manager_object_is_card(&o->this))
+			manager_emit_added(o->manager, &o->this);
 		changed++;
 	}
 
@@ -1232,7 +1243,7 @@ bool pw_manager_object_is_card(struct pw_manager_object *o)
 	const char *str;
 	return spa_streq(o->type, PW_TYPE_INTERFACE_Device) &&
 		(str = pw_properties_get(o->props, PW_KEY_MEDIA_CLASS)) != NULL &&
-		spa_streq(str, "Audio/Device");
+		spa_streq(str, "Audio/Device") && !card_is_hidden(&o->props->dict);
 }
 
 static int manager_object_stream_type(struct pw_manager_object *o)

@@ -172,12 +172,12 @@ struct filter {
 #define NODE_Tag                5
 #define N_NODE_PARAMS		6
 	struct spa_param_info params[N_NODE_PARAMS];
-        uint32_t convert_params_flags[N_NODE_PARAMS];
+	uint32_t convert_params_flags[N_NODE_PARAMS];
 
 	struct spa_process_latency_info process_latency;
 
 	struct data data;
-        uintptr_t seq;
+	uintptr_t seq;
 	struct pw_time time;
 	uint64_t base_pos;
 	uint32_t clock_id;
@@ -701,7 +701,7 @@ static int impl_set_io(void *object, uint32_t id, void *data, size_t size)
 }
 
 static int debug_params(struct filter *impl, struct spa_node *node,
-                enum spa_direction direction, uint32_t port_id, uint32_t id, struct spa_pod *filter,
+		enum spa_direction direction, uint32_t port_id, uint32_t id, struct spa_pod *filter,
 		const char *debug, int err)
 {
 	struct spa_pod_builder b = { 0 };
@@ -1200,7 +1200,7 @@ static int add_port_config(struct filter *impl, struct stream *stream,
 		uint32_t id, struct spa_pod *format)
 {
 	uint8_t buffer[1024];
-        spa_auto(spa_pod_dynamic_builder) b = { 0 };
+	spa_auto(spa_pod_dynamic_builder) b = { 0 };
 	const struct spa_pod *f1;;
 	struct spa_pod *param = NULL;
 	uint32_t start = 0;
@@ -1659,7 +1659,7 @@ static inline void copy_position(struct filter *impl)
 
 static int
 do_call_drained(struct spa_loop *loop,
-                 bool async, uint32_t seq, const void *data, size_t size, void *user_data)
+		bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
 	struct filter *impl = user_data;
 	struct pw_filter *filter = &impl->this;
@@ -2220,7 +2220,7 @@ void pw_filter_destroy(struct pw_filter *filter)
 
 static int
 do_remove_callbacks(struct spa_loop *loop,
-                 bool async, uint32_t seq, const void *data, size_t size, void *user_data)
+		bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
 	struct filter *impl = user_data;
 	spa_zero(impl->rt_callbacks);
@@ -2516,34 +2516,34 @@ static int link_io(struct filter *impl, struct stream *s)
 	int res;
 
 	spa_zero(s->conv_rate_match);
-        s->conv_rate_match.rate = 1.0;
+	s->conv_rate_match.rate = 1.0;
 
 	if ((res = stream_set_io(impl, s, SPA_IO_RateMatch,
-                        &s->conv_rate_match, sizeof(s->conv_rate_match))) < 0) {
-                pw_log_debug("%p: set RateMatch on stream disabled %d %s", s,
-                        res, spa_strerror(res));
-        }
-        else if ((res = spa_node_port_set_io(s->convert,
-                        SPA_DIRECTION_REVERSE(s->direction), 0,
-                        SPA_IO_RateMatch,
-                        &s->conv_rate_match, sizeof(s->conv_rate_match))) < 0) {
-                pw_log_warn("%p: set RateMatch on convert failed %d %s", s,
-                        res, spa_strerror(res));
-        }
+			&s->conv_rate_match, sizeof(s->conv_rate_match))) < 0) {
+		pw_log_debug("%p: set RateMatch on stream disabled %d %s", s,
+			res, spa_strerror(res));
+	}
+	else if ((res = spa_node_port_set_io(s->convert,
+					SPA_DIRECTION_REVERSE(s->direction), 0,
+					SPA_IO_RateMatch,
+					&s->conv_rate_match, sizeof(s->conv_rate_match))) < 0) {
+		pw_log_warn("%p: set RateMatch on convert failed %d %s", s,
+				res, spa_strerror(res));
+	}
 
 	s->conv_buffers = SPA_IO_BUFFERS_INIT;
 
 	if ((res = stream_set_io(impl, s, SPA_IO_Buffers,
-                        &s->conv_buffers, sizeof(s->conv_buffers))) < 0) {
-                pw_log_debug("%p: set Buffers on stream disabled %d %s", s,
-                        res, spa_strerror(res));
-        }
-        else if ((res = spa_node_port_set_io(s->convert,
-                        SPA_DIRECTION_REVERSE(s->direction), 0,
-                        SPA_IO_Buffers,
-                        &s->conv_buffers, sizeof(s->conv_buffers))) < 0) {
-                pw_log_warn("%p: set Buffers on convert failed %d %s", s,
-                        res, spa_strerror(res));
+					&s->conv_buffers, sizeof(s->conv_buffers))) < 0) {
+		pw_log_debug("%p: set Buffers on stream disabled %d %s", s,
+				res, spa_strerror(res));
+	}
+	else if ((res = spa_node_port_set_io(s->convert,
+					SPA_DIRECTION_REVERSE(s->direction), 0,
+					SPA_IO_Buffers,
+					&s->conv_buffers, sizeof(s->conv_buffers))) < 0) {
+		pw_log_warn("%p: set Buffers on convert failed %d %s", s,
+				res, spa_strerror(res));
 	}
 	return 0;
 }
@@ -2652,15 +2652,15 @@ static void convert_event(void *data, const struct spa_node_info *info)
 	struct filter *impl = s->filter;
 	uint32_t i;
 
-        if (info->change_mask & SPA_NODE_CHANGE_MASK_FLAGS) {
+	if (info->change_mask & SPA_NODE_CHANGE_MASK_FLAGS) {
 		s->convert_flags = info->flags;
 		recalc_flags(impl, SPA_NODE_FLAG_NEED_CONFIGURE);
 	}
-        if (info->change_mask & SPA_NODE_CHANGE_MASK_PROPS) {
+	if (info->change_mask & SPA_NODE_CHANGE_MASK_PROPS) {
 		if (info->props)
 			pw_properties_update(s->props, info->props);
 	}
-        if (info->change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
+	if (info->change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
 		for (i = 0; i < info->n_params; i++) {
 			uint32_t idx;
 
@@ -2701,7 +2701,7 @@ static void convert_event(void *data, const struct spa_node_info *info)
 }
 
 static void convert_port_event(void *data, enum spa_direction direction, uint32_t port,
-                const struct spa_port_info *info)
+		const struct spa_port_info *info)
 {
 	struct stream *s = data;
 	struct filter *impl = s->filter;
@@ -2727,7 +2727,7 @@ static void convert_result(void *data, int seq, int res, uint32_t type, const vo
 {
 	struct stream *s = data;
 	struct filter *impl = s->filter;
-        spa_node_emit_result(&impl->hooks, seq, res, type, result);
+	spa_node_emit_result(&impl->hooks, seq, res, type, result);
 }
 
 static const struct spa_node_events convert_events = {
@@ -2739,9 +2739,9 @@ static const struct spa_node_events convert_events = {
 
 static int find_format(struct filter *impl,
 		const struct spa_pod **params, uint32_t n_params,
-                uint32_t *media_type, uint32_t *media_subtype)
+		uint32_t *media_type, uint32_t *media_subtype)
 {
-        int res = -ENOENT;
+	int res = -ENOENT;
 	uint32_t i;
 
 	for (i = 0; i < n_params; i++) {
@@ -2876,7 +2876,7 @@ void *pw_filter_add_port(struct pw_filter *filter,
 					direction == PW_DIRECTION_INPUT ? "Input" : "Output",
 					class);
 		}
-                pw_properties_set(props, "convert.direction",
+		pw_properties_set(props, "convert.direction",
 				direction == SPA_DIRECTION_INPUT ? "output" : "input");
 		pw_properties_setf(props, "clock.quantum-limit", "%u",
 			impl->context->settings.clock_quantum_limit);
@@ -3111,7 +3111,7 @@ void *pw_filter_get_dsp_buffer(void *port_data, uint32_t n_samples)
 
 static int
 do_flush(struct spa_loop *loop,
-                 bool async, uint32_t seq, const void *data, size_t size, void *user_data)
+		bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
 #if 0
 	struct filter *impl = user_data;
@@ -3133,7 +3133,7 @@ do_flush(struct spa_loop *loop,
 }
 static int
 do_drain(struct spa_loop *loop,
-                 bool async, uint32_t seq, const void *data, size_t size, void *user_data)
+		bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
 	struct filter *impl = user_data;
 	impl->draining = true;
@@ -3164,7 +3164,7 @@ bool pw_filter_is_lazy(struct pw_filter *filter)
 
 static int
 do_trigger_process(struct spa_loop *loop,
-                 bool async, uint32_t seq, const void *data, size_t size, void *user_data)
+		bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
 	struct filter *impl = user_data;
 	int res = impl_node_process(impl);
@@ -3172,7 +3172,7 @@ do_trigger_process(struct spa_loop *loop,
 }
 
 static int do_emit_event(struct spa_loop *loop,
-                 bool async, uint32_t seq, const void *data, size_t size, void *user_data)
+		bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
 	struct filter *impl = user_data;
 	const struct spa_event *event = data;

@@ -168,6 +168,20 @@ static int replace_string(const char *str, const char *val, const char *rep,
 	return 0;
 }
 
+static const char *device_product_name(struct acp_device *dev)
+{
+	const char *product = NULL, *p;
+	uint32_t i;
+
+	for (i = 0; i < dev->n_ports; i++) {
+		p = acp_dict_lookup(&dev->ports[i]->props, SPA_KEY_DEVICE_PRODUCT_NAME);
+		if (p == NULL || (product != NULL && !spa_streq(p, product)))
+			return NULL;
+		product = p;
+	}
+	return product;
+}
+
 static inline void iec958_codecs_to_json(const uint32_t *codecs, size_t n_codecs,
 		char *buf, size_t maxsize)
 {
@@ -270,8 +284,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	snprintf(routes, sizeof(routes), "%d", dev->n_ports);
 	items[n_items++] = SPA_DICT_ITEM_INIT("device.routes", routes);
 
-	if (dev->n_ports == 1 &&
-	    (product = acp_dict_lookup(&dev->ports[0]->props, SPA_KEY_DEVICE_PRODUCT_NAME)))
+	if ((product = device_product_name(dev)))
 		items[n_items++] = SPA_DICT_ITEM_INIT(ACP_KEY_HDMI_PRODUCT_NAME, product);
 
 	acp_dict_for_each(it, &dev->props)
@@ -1053,8 +1066,21 @@ static void card_port_changed(void *data, uint32_t old_index, uint32_t new_index
 	struct acp_port *op = card->ports[old_index];
 	struct acp_port *np = card->ports[new_index];
 
+	uint32_t i;
+
 	spa_log_info(this->log, "card port changed from %s to %s",
 			op->name, np->name);
+
+	/* a new channel layout needs a new node */
+	for (i = 0; i < np->n_devices; i++) {
+		struct acp_device *d = np->devices[i];
+
+		if (!(d->flags & ACP_DEVICE_FORMAT_CHANGED))
+			continue;
+		d->flags &= ~ACP_DEVICE_FORMAT_CHANGED;
+		if (d->flags & ACP_DEVICE_ACTIVE)
+			emit_node(this, card->profiles[card->active_profile_index], d);
+	}
 
 	this->info.change_mask |= SPA_DEVICE_CHANGE_MASK_PARAMS;
 	this->params[IDX_Route].user++;

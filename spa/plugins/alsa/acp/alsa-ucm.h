@@ -241,6 +241,7 @@ struct pa_alsa_ucm_device {
 };
 
 void pa_alsa_ucm_device_update_available(pa_alsa_ucm_device *device);
+void pa_alsa_ucm_device_update_ports(pa_alsa_ucm_device *device);
 
 struct pa_alsa_ucm_modifier {
     PA_LLIST_FIELDS(pa_alsa_ucm_modifier);
@@ -314,6 +315,9 @@ struct pa_alsa_ucm_port_data {
     /* ELD info */
     char *eld_mixer_device_name;
     int eld_device; /* PCM device number */
+
+    unsigned layout_channels; /* 0 for the default port */
+    bool hidden; /* by api.acp.hidden-ports */
 };
 
 long pa_alsa_ucm_port_device_status(pa_alsa_ucm_port_data *data);

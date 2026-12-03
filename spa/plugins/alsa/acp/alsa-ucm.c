@@ -1392,6 +1392,15 @@ static unsigned devset_capture_priority(pa_idxset *devices, bool invert) {
     return (unsigned) priority;
 }
 
+static const struct {
+    unsigned channels;
+    const char *name;
+    const char *description;
+} eld_layouts[] = {
+    { 6, "surround51", "Surround 5.1" },
+    { 8, "surround71", "Surround 7.1" },
+};
+
 static void ucm_add_port_props(
        pa_device_port *port,
        bool is_sink)
@@ -1460,6 +1469,8 @@ void pa_alsa_ucm_add_port(
     pa_alsa_jack *jack;
     pa_device_port_type_t type;
     void *state;
+    bool has_layouts;
+    unsigned i;
 
     dev = context->ucm_device;
     if (!dev)
@@ -1472,7 +1483,14 @@ void pa_alsa_ucm_add_port(
     jack = ucm_get_jack(context->ucm, dev);
     type = dev->type;
 
-    port = ucm_get_port(context, is_sink, ports, core, name, desc, jack, type);
+    has_layouts = is_sink && type == PA_DEVICE_PORT_TYPE_HDMI &&
+        spa_atob(pa_proplist_gets(dev->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS));
+    if (has_layouts) {
+        char *stereo = pa_sprintf_malloc("%s (Stereo)", desc);
+        port = ucm_get_port(context, is_sink, ports, core, name, stereo, jack, type);
+        pa_xfree(stereo);
+    } else
+        port = ucm_get_port(context, is_sink, ports, core, name, desc, jack, type);
 
     data = PA_DEVICE_PORT_DATA(port);
     PA_HASHMAP_FOREACH_KV(verb_name, vol, is_sink ? dev->playback_volumes : dev->capture_volumes, state) {
@@ -1507,6 +1525,29 @@ void pa_alsa_ucm_add_port(
     }
 
     port->priority = priority;
+
+    for (i = 0; has_layouts && i < PA_ELEMENTSOF(eld_layouts); i++) {
+        char *lname = pa_sprintf_malloc("%s:%s", name, eld_layouts[i].name);
+        char *ldesc = pa_sprintf_malloc("%s (%s)", desc, eld_layouts[i].description);
+        pa_device_port *lport = ucm_get_port(context, is_sink, ports, core, lname, ldesc, jack, type);
+        pa_alsa_ucm_port_data *ldata = PA_DEVICE_PORT_DATA(lport);
+        pa_alsa_path *path;
+
+        PA_HASHMAP_FOREACH_KV(verb_name, path, data->paths, state)
+            if (!pa_hashmap_get(ldata->paths, verb_name))
+                pa_hashmap_put(ldata->paths, pa_xstrdup(verb_name), path);
+
+        ldata->layout_channels = eld_layouts[i].channels;
+        lport->priority = priority - i - 1;
+        if (cp)
+            pa_hashmap_put(lport->profiles, cp->name, cp);
+        if (hash)
+            pa_hashmap_put(hash, lport->name, lport);
+        pa_xfree(lname);
+        pa_xfree(ldesc);
+    }
+    if (has_layouts)
+        pa_alsa_ucm_device_update_ports(dev);
 
     pa_xfree(name);
     pa_xfree(desc);
@@ -2860,10 +2901,37 @@ static void device_add_hw_mute_jack(pa_alsa_ucm_device *device, pa_alsa_jack *ja
     pa_alsa_ucm_device_update_available(device);
 }
 
-static void device_set_available(pa_alsa_ucm_device *device, pa_available_t available) {
+/* Only allow layouts with at most as many channels as the ELD sets, which is the maximum, not the actual count */
+static bool layout_allowed(pa_alsa_ucm_port_data *port) {
+    const char *channels;
+
+    if (port->layout_channels == 0)
+        return true;
+
+    channels = pa_proplist_gets(port->core_port->proplist, ACP_KEY_AUDIO_CHANNELS_DETECTED);
+    return channels != NULL && (unsigned) atoi(channels) >= port->layout_channels;
+}
+
+static pa_available_t port_available(pa_alsa_ucm_port_data *port) {
+    return layout_allowed(port) ? port->device->available : PA_AVAILABLE_NO;
+}
+
+void pa_alsa_ucm_device_update_ports(pa_alsa_ucm_device *device) {
     pa_alsa_ucm_port_data *port;
     unsigned idx;
 
+    PA_DYNARRAY_FOREACH(port, device->ucm_ports, idx) {
+        if (port->layout_channels) {
+            if (port->hidden || !layout_allowed(port))
+                port->core_port->port.flags |= ACP_PORT_HIDDEN;
+            else
+                port->core_port->port.flags &= ~ACP_PORT_HIDDEN;
+        }
+        pa_device_port_set_available(port->core_port, port_available(port));
+    }
+}
+
+static void device_set_available(pa_alsa_ucm_device *device, pa_available_t available) {
     pa_assert(device);
 
     if (available == device->available)
@@ -2871,8 +2939,7 @@ static void device_set_available(pa_alsa_ucm_device *device, pa_available_t avai
 
     device->available = available;
 
-    PA_DYNARRAY_FOREACH(port, device->ucm_ports, idx)
-        pa_device_port_set_available(port->core_port, port->device->available);
+    pa_alsa_ucm_device_update_ports(device);
 }
 
 void pa_alsa_ucm_device_update_available(pa_alsa_ucm_device *device) {

@@ -740,6 +740,13 @@ static void add_encoder_profiles(pa_card *impl)
 		PA_HASHMAP_FOREACH(port, dev->ports, state) {
 			if (!port_is_hdmi(dev, port))
 				continue;
+			/* the surround ports are the same output as the stereo port,
+			 * so they would only duplicate its encoder profiles */
+			if (impl->use_ucm) {
+				pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(port);
+				if (data->layout_channels)
+					continue;
+			}
 			for (i = 0; i < ACP_N_ELEMENTS(encoder_codecs); i++) {
 				if (dev->mapping->channel_map.channels != encoder_codecs[i].channels &&
 				    has_encoder_layout_mapping(impl, port, encoder_codecs[i].channels))
@@ -940,8 +947,13 @@ static void add_profiles(pa_card *impl)
 	}
 	arr = pa_proplist_gets(impl->proplist, "api.acp.hidden-ports");
 	PA_HASHMAP_FOREACH(dp, impl->ports, state) {
-		if (contains_string(arr, dp->name))
+		if (contains_string(arr, dp->name)) {
 			dp->port.flags |= ACP_PORT_HIDDEN;
+			if (impl->use_ucm) {
+				pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(dp);
+				data->hidden = true;
+			}
+		}
 		dp->port.devices = dp->devices.array.data;
 		dp->port.n_devices = pa_dynarray_size(&dp->devices);
 	}
@@ -1535,6 +1547,7 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 	pa_card *impl = snd_mixer_elem_get_callback_private(melem);
 	snd_hctl_elem_t **_elem = snd_mixer_elem_get_private(melem), *elem;
 	int device;
+	pa_alsa_ucm_device *ucm_device = NULL;
 	pa_device_port *p;
 	pa_hdmi_eld eld;
 	bool changed = false, found = false;
@@ -1564,12 +1577,18 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 			continue;
 		found = true;
 		changed |= update_port_eld(p, &eld);
+		if (impl->use_ucm) {
+			pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(p);
+			ucm_device = data->device;
+		}
 	}
 	if (!found) {
 		pa_log_error("Invalid device changed in ALSA: %d", device);
 		return 0;
 	}
 
+	if (ucm_device)
+		pa_alsa_ucm_device_update_ports(ucm_device);
 	update_encoder_profiles_available(impl, mask != 0);
 
 	if (changed && mask != 0 && impl->events && impl->events->props_changed)
@@ -2120,6 +2139,43 @@ static int device_disable(pa_card *impl, pa_alsa_mapping *mapping, pa_alsa_devic
 	return 0;
 }
 
+static bool has_layouts(pa_alsa_device *dev)
+{
+	pa_alsa_ucm_device *d;
+
+	if (!dev->ucm_context || !(d = dev->ucm_context->ucm_device))
+		return false;
+
+	return d->type == PA_DEVICE_PORT_TYPE_HDMI &&
+		spa_atob(pa_proplist_gets(d->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS));
+}
+
+static bool device_set_layout(pa_alsa_device *dev)
+{
+	static const uint32_t map[] = {
+		ACP_CHANNEL_FL, ACP_CHANNEL_FR, ACP_CHANNEL_LFE, ACP_CHANNEL_FC,
+		ACP_CHANNEL_RL, ACP_CHANNEL_RR, ACP_CHANNEL_SL, ACP_CHANNEL_SR,
+	};
+	uint32_t channels = 2;
+	uint32_t *m;
+
+	if (dev->active_port) {
+		pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(dev->active_port);
+		if (data->layout_channels)
+			channels = data->layout_channels;
+	}
+	if (channels == dev->device.format.channels || channels > SPA_N_ELEMENTS(map))
+		return false;
+	if ((m = calloc(channels, sizeof(uint32_t))) == NULL)
+		return false;
+
+	memcpy(m, map, channels * sizeof(uint32_t));
+	free(dev->device.format.map);
+	dev->device.format.map = m;
+	dev->device.format.channels = channels;
+	return true;
+}
+
 static int device_enable(pa_card *impl, pa_alsa_mapping *mapping, pa_alsa_device *dev)
 {
 	const char *mod_name;
@@ -2169,7 +2225,9 @@ static int device_enable(pa_card *impl, pa_alsa_mapping *mapping, pa_alsa_device
 	if (dev->active_port)
 		dev->active_port->port.flags |= ACP_PORT_ACTIVE;
 
-	if (impl->use_eld_channels ||
+	if (has_layouts(dev))
+		device_set_layout(dev);
+	else if (impl->use_eld_channels ||
 	    (mapping->ucm_context.ucm_device &&
 	     spa_atob(pa_proplist_gets(mapping->ucm_context.ucm_device->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS)))) {
 		while ((p = pa_hashmap_iterate(dev->ports, &state, NULL))) {
@@ -2737,6 +2795,9 @@ int acp_device_set_port(struct acp_device *dev, uint32_t port_index, uint32_t fl
 
 		res = pa_alsa_ucm_set_port(d->ucm_context, p);
 		sync_mixer(d, p);
+
+		if (has_layouts(d) && device_set_layout(d))
+			d->device.flags |= ACP_DEVICE_FORMAT_CHANGED;
 	} else {
 		pa_alsa_port_data *data;
 

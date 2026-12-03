@@ -102,7 +102,7 @@ static void release_card(struct card *c)
 	free(c);
 }
 
-#define CHECK(s,msg,...) if ((err = (s)) < 0) { spa_log_error(state->log, msg ": %s", ##__VA_ARGS__, snd_strerror(err)); return err; }
+#define CHECK(s,msg,...) if ((err = (s)) < 0) { spa_log_lev(state->log, err == -ENODEV ? SPA_LOG_LEVEL_DEBUG : SPA_LOG_LEVEL_ERROR, msg ": %s", ##__VA_ARGS__, snd_strerror(err)); return err; }
 
 static int write_bind_ctl_param(struct state *state, const char *name, const char *param) {
 	int err;
@@ -1342,8 +1342,8 @@ int spa_alsa_close(struct state *state)
 
 	spa_log_info(state->log, "%p: Device '%s' closing", state, state->name);
 	if ((err = snd_pcm_close(state->hndl)) < 0)
-		spa_log_warn(state->log, "%s: close failed: %s", state->name,
-				snd_strerror(err));
+		spa_log_lev(state->log, err == -ENODEV ? SPA_LOG_LEVEL_DEBUG : SPA_LOG_LEVEL_WARN,
+				"%s: close failed: %s", state->name, snd_strerror(err));
 
 	if (!state->disable_tsched)
 		spa_system_close(state->data_system, state->timerfd);
@@ -2862,12 +2862,10 @@ static int do_prepare(struct state *state)
 
 static inline int do_drop(struct state *state)
 {
-	int res;
+	int err;
 	spa_log_debug(state->log, "%p: snd_pcm_drop linked:%u", state, state->linked);
-	if (!state->linked && (res = snd_pcm_drop(state->hndl)) < 0) {
-		spa_log_error(state->log, "%s: snd_pcm_drop: %s",
-				state->name, snd_strerror(res));
-		return res;
+	if (!state->linked) {
+		CHECK(snd_pcm_drop(state->hndl), "%s: snd_pcm_drop", state->name);
 	}
 	return 0;
 }
@@ -3349,8 +3347,8 @@ static int alsa_write_sync(struct state *state, uint64_t current_time)
 		return res;
 
 	if (SPA_UNLIKELY((res = get_status(state, current_time, &avail, &delay, &target)) < 0)) {
-		if (res != -ENODEV)
-			spa_log_error(state->log, "get_status error: %s", spa_strerror(res));
+		spa_log_lev(state->log, res == -ENODEV ? SPA_LOG_LEVEL_DEBUG : SPA_LOG_LEVEL_ERROR,
+				"get_status error: %s", spa_strerror(res));
 		state->next_time += (uint64_t)(state->threshold * 1e9 / state->rate);
 		return res;
 	}
@@ -3629,8 +3627,8 @@ static int alsa_read_sync(struct state *state, uint64_t current_time)
 		return res;
 
 	if (SPA_UNLIKELY((res = get_status(state, current_time, &avail, &delay, &target)) < 0)) {
-		if (res != -ENODEV)
-			spa_log_error(state->log, "get_status error: %s", spa_strerror(res));
+		spa_log_lev(state->log, res == -ENODEV ? SPA_LOG_LEVEL_DEBUG : SPA_LOG_LEVEL_ERROR,
+				"get_status error: %s", spa_strerror(res));
 		state->next_time += (uint64_t)(state->threshold * 1e9 / state->rate);
 		return res;
 	}
@@ -4087,11 +4085,7 @@ int spa_alsa_start(struct state *state)
 	else if (!state->opened)
 		return -EIO;
 
-	if ((err = spa_alsa_prepare(state)) < 0) {
-		spa_log_error(state->log, "%s: prepare failed: %s",
-				state->name, spa_strerror(err));
-		return err;
-	}
+	CHECK(spa_alsa_prepare(state), "%s: prepare failed", state->name);
 
 	if (!state->disable_tsched) {
 		/* Timer-based scheduling */

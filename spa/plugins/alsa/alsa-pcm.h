@@ -216,6 +216,7 @@ struct state {
 	uint32_t driver_duration;
 
 	unsigned int alsa_started:1;
+	unsigned int alsa_disconnected:1;
 	unsigned int alsa_sync:1;
 	unsigned int alsa_sync_warning:1;
 	unsigned int following:1;

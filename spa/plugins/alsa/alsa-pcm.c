@@ -1248,6 +1248,7 @@ int spa_alsa_open(struct state *state, const char *params)
 	}
 
 	state->opened = true;
+	state->alsa_disconnected = false;
 	state->sample_count = 0;
 	state->sample_time = 0;
 
@@ -2810,14 +2811,32 @@ static inline int do_start(struct state *state)
 static inline int check_position_config(struct state *state, bool starting);
 static void update_sources(struct state *state, bool active);
 
+static int alsa_disconnected(struct state *state)
+{
+	if (!state->alsa_disconnected) {
+		spa_log_warn(state->log, "%s: device disconnected", state->name);
+		state->alsa_disconnected = true;
+		state->alsa_started = false;
+		update_sources(state, false);
+		set_timeout(state, 0);
+		spa_loop_invoke(state->main_loop, emit_node_error, 0, NULL, 0, false, state);
+	}
+	return -ENODEV;
+}
+
 static int alsa_recover(struct state *state)
 {
 	int res, st, retry = 0;
 	snd_pcm_status_t *status;
 	struct state *driver, *follower;
 
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return -ENODEV;
+
 	snd_pcm_status_alloca(&status);
 	if (SPA_UNLIKELY((res = snd_pcm_status(state->hndl, status)) < 0)) {
+		if (res == -ENODEV)
+			return alsa_disconnected(state);
 		spa_log_error(state->log, "%s: snd_pcm_status error: %s",
 				state->name, snd_strerror(res));
 		goto recover;
@@ -2825,6 +2844,8 @@ static int alsa_recover(struct state *state)
 
 	st = snd_pcm_status_get_state(status);
 	switch (st) {
+	case SND_PCM_STATE_DISCONNECTED:
+		return alsa_disconnected(state);
 	case SND_PCM_STATE_XRUN:
 	{
 		struct timeval now, trigger, diff;
@@ -3200,11 +3221,15 @@ static int alsa_write_sync(struct state *state, uint64_t current_time)
 	snd_pcm_uframes_t avail, delay, target;
 	bool following = state->following;
 
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return -ENODEV;
+
 	if (SPA_UNLIKELY((res = check_position_config(state, false)) < 0))
 		return res;
 
 	if (SPA_UNLIKELY((res = get_status(state, current_time, &avail, &delay, &target)) < 0)) {
-		spa_log_error(state->log, "get_status error: %s", spa_strerror(res));
+		if (res != -ENODEV)
+			spa_log_error(state->log, "get_status error: %s", spa_strerror(res));
 		state->next_time += (uint64_t)(state->threshold * 1e9 / state->rate);
 		return res;
 	}
@@ -3369,6 +3394,9 @@ again:
 
 int spa_alsa_write(struct state *state)
 {
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return 0;
+
 	if (state->following && state->rt.driver == NULL) {
 		uint64_t current_time = state->position->clock.nsec;
 		alsa_write_sync(state, current_time);
@@ -3464,6 +3492,9 @@ static int alsa_read_sync(struct state *state, uint64_t current_time)
 	snd_pcm_uframes_t avail, delay, target, max_read;
 	bool following = state->following;
 
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return -ENODEV;
+
 	if (SPA_UNLIKELY(!state->alsa_started))
 		return 0;
 
@@ -3471,7 +3502,8 @@ static int alsa_read_sync(struct state *state, uint64_t current_time)
 		return res;
 
 	if (SPA_UNLIKELY((res = get_status(state, current_time, &avail, &delay, &target)) < 0)) {
-		spa_log_error(state->log, "get_status error: %s", spa_strerror(res));
+		if (res != -ENODEV)
+			spa_log_error(state->log, "get_status error: %s", spa_strerror(res));
 		state->next_time += (uint64_t)(state->threshold * 1e9 / state->rate);
 		return res;
 	}
@@ -3587,6 +3619,9 @@ static int alsa_read_frames(struct state *state)
 
 int spa_alsa_read(struct state *state)
 {
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return 0;
+
 	if (state->following && state->rt.driver == NULL) {
 		uint64_t current_time = state->position->clock.nsec;
 		alsa_read_sync(state, current_time);
@@ -3699,6 +3734,9 @@ static inline int alsa_do_wakeup_work(struct state *state, uint64_t current_time
 	/* we can get -EAGAIN when we need to wait some more */
 	if (SPA_UNLIKELY(res == -EAGAIN))
 		return res;
+	/* the mmap areas of a disconnected device must not be accessed */
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return -ENODEV;
 
 	spa_list_for_each(follower, &state->rt.followers, rt.driver_link) {
 		if (follower == state)
@@ -3791,6 +3829,10 @@ static void alsa_timer_wakeup_event(struct spa_source *source)
 	current_time = state->next_time;
 
 	alsa_do_wakeup_work(state, current_time);
+
+	/* the timer was stopped when the device was disconnected */
+	if (SPA_UNLIKELY(state->alsa_disconnected))
+		return;
 
 	if (state->next_time > current_time + SPA_NSEC_PER_SEC ||
 	    current_time > state->next_time + SPA_NSEC_PER_SEC) {

@@ -21,8 +21,6 @@ struct encoder {
 	uint32_t codec;
 	uint32_t rate;
 	uint32_t n_channels;
-	uint32_t block_size;
-	uint32_t latency;
 
 	int (*process) (struct encoder *enc, void *dst, const float * SPA_RESTRICT src[],
 			uint32_t n_samples);
@@ -33,6 +31,8 @@ struct encoder {
 
 bool encoder_enabled(uint32_t codec);
 int encoder_init(struct encoder *enc);
+
+uint32_t encoder_recalc_latency(struct encoder *enc, uint32_t in_samples, bool adjust);
 
 #define encoder_process(enc,...)	(enc)->process(enc, __VA_ARGS__)
 #define encoder_free(enc)		(enc)->free(enc)

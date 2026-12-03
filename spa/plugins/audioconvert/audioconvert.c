@@ -2675,26 +2675,6 @@ static int setup_out_encode(struct impl *this)
 	return 0;
 }
 
-static inline uint32_t calc_gcd(uint32_t a, uint32_t b)
-{
-        while (b != 0) {
-                uint32_t temp = a;
-                a = b;
-                b = temp % b;
-        }
-        return a;
-}
-
-static void update_out_encode_latency(struct impl *this, uint32_t duration)
-{
-	struct dir *out = &this->dir[SPA_DIRECTION_OUTPUT];
-	if (!out->encode)
-		out->encoder_latency = 0;
-	else
-		out->encoder_latency = out->encoder.block_size -
-			calc_gcd(out->encoder.block_size, duration) + out->encoder.latency;
-}
-
 static uint32_t resample_update_rate_match(struct impl *this, bool passthrough, uint32_t size, uint32_t queued)
 {
 	uint32_t delay, match_size, latency;
@@ -2760,7 +2740,7 @@ static inline bool resample_is_passthrough(struct impl *this)
 static int setup_convert(struct impl *this)
 {
 	struct dir *in, *out;
-	uint32_t i, rate, duration;
+	uint32_t i, rate, duration, match_size;
 	struct port *p;
 	int res;
 
@@ -2832,8 +2812,8 @@ static int setup_convert(struct impl *this)
 	if ((res = ensure_tmp(this)) < 0)
 		return res;
 
-	update_out_encode_latency(this, duration);
-	resample_update_rate_match(this, resample_is_passthrough(this), duration, 0);
+	match_size = resample_update_rate_match(this, resample_is_passthrough(this), duration, 0);
+	out->encoder_latency = out->encode ? encoder_recalc_latency(&out->encoder, match_size, true) : 0;
 
 	this->setup = true;
 	this->recalc = true;

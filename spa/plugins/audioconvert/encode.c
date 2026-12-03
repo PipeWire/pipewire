@@ -59,6 +59,7 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 
 	switch (enc->codec) {
 	case ENCODER_CODEC_AC3:
+		/* wants F32P */
 		for (i = 0; i < enc->n_channels; i++) {
 			float *s = SPA_PTROFF(src[i], offs * sizeof(float), float);
 			void *t = SPA_PTROFF(d->frame->extended_data[i], d->queued * sizeof(float), void);
@@ -67,6 +68,7 @@ static int process(struct encoder *enc, uint32_t offs, void *dst,
 		break;
 	case ENCODER_CODEC_DTS:
 	{
+		/* wants S32 */
 		int32_t *t = SPA_PTROFF(d->frame->data[0],
 				d->queued * sizeof(int32_t) * enc->n_channels, int32_t);
 		int32_t *s = SPA_PTROFF(src[0], offs * sizeof(int32_t) * enc->n_channels, int32_t);
@@ -152,6 +154,16 @@ static int impl_encoder_process(struct encoder *enc, void *dst,
 		offs += to_process;
 	}
 	return offs;
+}
+
+static inline uint32_t calc_gcd(uint32_t a, uint32_t b)
+{
+        while (b != 0) {
+                uint32_t temp = a;
+                a = b;
+                b = temp % b;
+        }
+        return a;
 }
 
 int encoder_init(struct encoder *enc)
@@ -248,8 +260,6 @@ int encoder_init(struct encoder *enc)
 	if ((res = av_frame_get_buffer(d->frame, 0)) < 0)
 		goto error;
 
-	enc->block_size = d->context->frame_size;
-	enc->latency = d->context->initial_padding;
 	enc->process = impl_encoder_process;
 	enc->free = impl_encoder_free;
 	return 0;
@@ -261,6 +271,17 @@ invalid:
 	res = -EINVAL;
 	impl_encoder_free(enc);
 	return res;
+}
+uint32_t encoder_recalc_latency(struct encoder *enc, uint32_t in_samples, bool adjust)
+{
+	struct encoder_data *d = enc->data;
+	uint32_t max_block_latency;
+
+	max_block_latency = d->context->frame_size -
+			calc_gcd(d->context->frame_size, in_samples);
+	if (adjust)
+		d->queued = max_block_latency;
+	return max_block_latency + d->context->initial_padding;
 }
 bool encoder_enabled(uint32_t codec)
 {
@@ -274,5 +295,9 @@ bool encoder_enabled(uint32_t codec)
 int encoder_init(struct encoder *enc)
 {
 	return -ENOTSUP;
+}
+uint32_t encoder_recalc_latency(struct encoder *enc, uint32_t in_samples, bool adjust)
+{
+	return 0;
 }
 #endif

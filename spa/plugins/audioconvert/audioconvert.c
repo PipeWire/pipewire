@@ -2078,8 +2078,9 @@ static int apply_midi(struct impl *this, uint32_t type, const struct spa_pod *va
 static int reconfigure_mode(struct impl *this, enum spa_param_port_config_mode mode,
 		enum spa_direction direction, bool monitor, bool control, struct spa_audio_info *info)
 {
-	struct dir *dir;
+	struct dir *dir, *other;
 	uint32_t i;
+	bool need_configure;
 
 	dir = &this->dir[direction];
 
@@ -2149,8 +2150,13 @@ static int reconfigure_mode(struct impl *this, enum spa_param_port_config_mode m
 	/* emit all port changes */
 	emit_info(this, false);
 
+	other = &this->dir[SPA_DIRECTION_REVERSE(direction)];
+
+	need_configure = dir->mode == SPA_PARAM_PORT_CONFIG_MODE_none ||
+		other->mode == SPA_PARAM_PORT_CONFIG_MODE_none;
+
 	this->info.change_mask |= SPA_NODE_CHANGE_MASK_FLAGS | SPA_NODE_CHANGE_MASK_PARAMS;
-	this->info.flags &= ~SPA_NODE_FLAG_NEED_CONFIGURE;
+	SPA_FLAG_UPDATE(this->info.flags, SPA_NODE_FLAG_NEED_CONFIGURE, need_configure);
 	this->params[IDX_Props].user++;
 	this->params[IDX_PortConfig].user++;
 	return 0;
@@ -4883,7 +4889,7 @@ impl_init(const struct spa_handle_factory *factory,
 {
 	struct impl *this;
 	uint32_t i;
-	bool filter_graph_disabled = false;
+	bool filter_graph_disabled = false, have_direction = false;
 
 	spa_return_val_if_fail(factory != NULL, -EINVAL);
 	spa_return_val_if_fail(handle != NULL, -EINVAL);
@@ -4939,6 +4945,7 @@ impl_init(const struct spa_handle_factory *factory,
 			SPA_FLAG_UPDATE(this->resample.options,
 				RESAMPLE_OPTION_PREFILL, spa_atob(s));
 		else if (spa_streq(k, "convert.direction")) {
+			have_direction = true;
 			if (spa_streq(s, "output"))
 				this->direction = SPA_DIRECTION_OUTPUT;
 			else
@@ -5015,8 +5022,10 @@ impl_init(const struct spa_handle_factory *factory,
 
 	this->rate_scale = 1.0;
 
-	reconfigure_mode(this, SPA_PARAM_PORT_CONFIG_MODE_convert, SPA_DIRECTION_INPUT, false, false, NULL);
-	reconfigure_mode(this, SPA_PARAM_PORT_CONFIG_MODE_convert, SPA_DIRECTION_OUTPUT, false, false, NULL);
+	if (!have_direction || this->direction == SPA_DIRECTION_INPUT)
+		reconfigure_mode(this, SPA_PARAM_PORT_CONFIG_MODE_convert, SPA_DIRECTION_INPUT, false, false, NULL);
+	if (!have_direction || this->direction == SPA_DIRECTION_OUTPUT)
+		reconfigure_mode(this, SPA_PARAM_PORT_CONFIG_MODE_convert, SPA_DIRECTION_OUTPUT, false, false, NULL);
 
 	filter_graph_disabled = this->props.filter_graph_disabled;
 	for (i = 0; info && i < info->n_items; i++) {

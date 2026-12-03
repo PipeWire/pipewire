@@ -1005,6 +1005,8 @@ static int impl_send_command(void *object, const struct spa_command *command)
 		impl->started = false;
 		break;
 	case SPA_NODE_COMMAND_Pause:
+		if ((res = setup_filter(impl)) < 0)
+			return res;
 		impl->started = false;
 		break;
 	case SPA_NODE_COMMAND_Flush:

@@ -1530,13 +1530,15 @@ static void emit_info(struct impl *this, bool full)
 {
 	bool follower = this->profile == DEVICE_PROFILE_ASHA &&
 		this->device_set.sink_enabled && !this->device_set.leader;
-	struct spa_dict_item items[SPA_N_ELEMENTS(info_items) + 2];
+	struct spa_dict_item items[SPA_N_ELEMENTS(info_items) + 3];
 	memcpy(items, info_items, sizeof(info_items));
 	items[SPA_N_ELEMENTS(info_items)] = SPA_DICT_ITEM_INIT(
 		"api.bluez5.set.leader", follower ? "false" : "true");
 	items[SPA_N_ELEMENTS(info_items) + 1] = SPA_DICT_ITEM_INIT(
 		"api.bluez5.set", this->profile == DEVICE_PROFILE_ASHA &&
 		this->device_set.path ? this->device_set.path : "");
+	items[SPA_N_ELEMENTS(info_items) + 2] = SPA_DICT_ITEM_INIT(
+		"pulse.hide", follower ? "true" : "false");
 	uint64_t old = full ? this->info.change_mask : 0;
 	if (full)
 		this->info.change_mask = this->info_all;

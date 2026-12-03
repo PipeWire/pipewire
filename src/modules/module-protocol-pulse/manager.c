@@ -369,8 +369,7 @@ static const struct object_info module_info = {
 
 static bool card_is_hidden(const struct spa_dict *props)
 {
-	const char *leader = spa_dict_lookup(props, "api.bluez5.set.leader");
-	return leader != NULL && !spa_atob(leader);
+	return spa_atob(spa_dict_lookup(props, "pulse.hide"));
 }
 
 /* device */

@@ -1399,6 +1399,46 @@ static void ucm_add_port_props(
     proplist_set_icon_name(port->proplist, port->type, is_sink);
 }
 
+static pa_device_port *ucm_get_port(
+        pa_alsa_ucm_mapping_context *context,
+        bool is_sink,
+        pa_hashmap *ports,
+        pa_core *core,
+        const char *name,
+        const char *desc,
+        pa_alsa_jack *jack,
+        pa_device_port_type_t type) {
+
+    pa_device_port *port;
+    pa_alsa_ucm_port_data *data;
+
+    port = pa_hashmap_get(ports, name);
+    if (!port) {
+        pa_device_port_new_data port_data;
+
+        pa_device_port_new_data_init(&port_data);
+        pa_device_port_new_data_set_name(&port_data, name);
+        pa_device_port_new_data_set_description(&port_data, desc);
+        pa_device_port_new_data_set_type(&port_data, type);
+        pa_device_port_new_data_set_direction(&port_data, is_sink ? PA_DIRECTION_OUTPUT : PA_DIRECTION_INPUT);
+        if (jack)
+            pa_device_port_new_data_set_availability_group(&port_data, jack->name);
+
+        port = pa_device_port_new(core, &port_data, sizeof(pa_alsa_ucm_port_data));
+        pa_device_port_new_data_done(&port_data);
+
+        data = PA_DEVICE_PORT_DATA(port);
+        ucm_port_data_init(data, context->ucm, port, context->ucm_device);
+        port->impl_free = ucm_port_data_free;
+
+        pa_hashmap_put(ports, port->name, port);
+        pa_log_debug("Add port %s: %s", port->name, port->description);
+        ucm_add_port_props(port, is_sink);
+    }
+
+    return port;
+}
+
 void pa_alsa_ucm_add_port(
         pa_hashmap *hash,
         pa_alsa_ucm_mapping_context *context,
@@ -1432,29 +1472,7 @@ void pa_alsa_ucm_add_port(
     jack = ucm_get_jack(context->ucm, dev);
     type = dev->type;
 
-    port = pa_hashmap_get(ports, name);
-    if (!port) {
-        pa_device_port_new_data port_data;
-
-        pa_device_port_new_data_init(&port_data);
-        pa_device_port_new_data_set_name(&port_data, name);
-        pa_device_port_new_data_set_description(&port_data, desc);
-        pa_device_port_new_data_set_type(&port_data, type);
-        pa_device_port_new_data_set_direction(&port_data, is_sink ? PA_DIRECTION_OUTPUT : PA_DIRECTION_INPUT);
-        if (jack)
-            pa_device_port_new_data_set_availability_group(&port_data, jack->name);
-
-        port = pa_device_port_new(core, &port_data, sizeof(pa_alsa_ucm_port_data));
-        pa_device_port_new_data_done(&port_data);
-
-        data = PA_DEVICE_PORT_DATA(port);
-        ucm_port_data_init(data, context->ucm, port, dev);
-        port->impl_free = ucm_port_data_free;
-
-        pa_hashmap_put(ports, port->name, port);
-        pa_log_debug("Add port %s: %s", port->name, port->description);
-        ucm_add_port_props(port, is_sink);
-    }
+    port = ucm_get_port(context, is_sink, ports, core, name, desc, jack, type);
 
     data = PA_DEVICE_PORT_DATA(port);
     PA_HASHMAP_FOREACH_KV(verb_name, vol, is_sink ? dev->playback_volumes : dev->capture_volumes, state) {

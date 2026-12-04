@@ -14,6 +14,7 @@
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/video/format.h>
 #include <spa/param/video/format-utils.h>
+#include <spa/param/tag-utils.h>
 #include <spa/node/io.h>
 #include <spa/node/utils.h>
 #include <spa/utils/names.h>
@@ -596,7 +597,7 @@ static int streams_enum_params(struct filter *impl, int seq, uint32_t id, uint32
 		if (s->id != ((start >> 16) & 0xff))
 			continue;
 
-		count = enum_params(impl, s, seq, id, start & 0xffff, num, filter);
+		count = enum_params(impl, s, seq, id, start, num, filter);
 		if (count < 0)
 			return count;
 
@@ -1097,6 +1098,38 @@ static void emit_node_info(struct filter *d, bool full)
 	}
 	d->info.change_mask = old;
 }
+static int recalc_latency(struct filter *impl, struct stream *s)
+{
+	uint8_t buffer[1024];
+	struct spa_pod_builder b;
+	const struct spa_pod *param;
+	int res;
+
+	spa_pod_builder_init(&b, buffer, sizeof(buffer));
+	param = spa_latency_build(&b,
+			SPA_PARAM_Latency, &s->latency[s->direction]);
+
+	pw_log_debug("%p: forward latency to convert", s);
+	s->in_recalc++;
+	res = spa_node_port_set_param(s->convert,
+				   SPA_DIRECTION_REVERSE(s->direction), 0,
+				   SPA_PARAM_Latency, 0, param);
+	s->in_recalc--;
+
+	return res;
+}
+
+static int handle_stream_param_update(struct filter *impl, struct stream *s, uint32_t id)
+{
+	switch (id) {
+	case SPA_PARAM_Latency:
+		recalc_latency(impl, s);
+		break;
+	case SPA_PARAM_Tag:
+		break;
+	}
+	return 0;
+}
 
 static void emit_stream_info(struct filter *d, struct stream *s, bool full)
 {
@@ -1113,12 +1146,16 @@ static void emit_stream_info(struct filter *d, struct stream *s, bool full)
 			for (i = 0; i < s->info.n_params; i++) {
 				if (s->params[i].user > 0) {
 					s->params[i].flags ^= SPA_PARAM_INFO_SERIAL;
+					if (s->convert != NULL && s->in_recalc == 0)
+						handle_stream_param_update(d, s, s->params[i].id);
 					s->params[i].user = 0;
 				}
 			}
 		}
-		spa_list_for_each(p, &s->port_list, link)
-			spa_node_emit_port_info(&d->hooks, p->direction, p->id, &s->info);
+		spa_list_for_each(p, &s->port_list, link) {
+			if (s->convert == NULL)
+				spa_node_emit_port_info(&d->hooks, p->direction, p->id, &s->info);
+		}
 	}
 	s->info.change_mask = old;
 }
@@ -1300,7 +1337,8 @@ static int update_params(struct filter *impl, struct stream *stream, uint32_t id
 		    spa_pod_is_object(params[i]) &&
 		    SPA_POD_OBJECT_ID(params[i]) == SPA_PARAM_Latency) {
 			struct spa_latency_info info;
-			if (spa_latency_parse(params[i], &info) >= 0) {
+			if (spa_latency_parse(params[i], &info) >= 0 &&
+			    spa_latency_info_compare(&info, &stream->latency[info.direction])) {
 				stream->latency[info.direction] = info;
 				pw_log_debug("stream %p: set %s latency %f-%f %d-%d %"PRIu64"-%"PRIu64, stream,
 					info.direction == SPA_DIRECTION_INPUT ? "input" : "output",
@@ -2751,7 +2789,7 @@ static void convert_event(void *data, const struct spa_node_info *info)
 	emit_node_info(impl, false);
 }
 
-static int recalc_latency(struct filter *impl, struct stream *s,
+static int recalc_stream_latency(struct filter *impl, struct stream *s,
 		enum spa_direction direction, uint32_t port_id)
 {
 	struct spa_pod_builder b = { 0 };
@@ -2761,7 +2799,7 @@ static int recalc_latency(struct filter *impl, struct stream *s,
 	struct spa_latency_info latency;
 	int res;
 
-	pw_log_warn("%p: %d:%d", s, direction, port_id);
+	pw_log_debug("%p: %d:%d", s, direction, port_id);
 
 	while (true) {
 		spa_pod_builder_init(&b, buffer, sizeof(buffer));
@@ -2776,13 +2814,40 @@ static int recalc_latency(struct filter *impl, struct stream *s,
 		if (latency.direction == direction)
 			break;
 	}
-	res = stream_set_param(impl, s, SPA_PARAM_Latency, 0, param);
-	return res;
+	return stream_set_param(impl, s, SPA_PARAM_Latency, 0, param);
 }
-static int recalc_tag(struct filter *impl, struct stream *s,
+
+static int recalc_stream_tag(struct filter *impl, struct stream *s,
 		enum spa_direction direction, uint32_t port_id)
 {
-	return 0;
+	spa_auto(spa_pod_dynamic_builder) b = { 0 };
+	struct spa_pod_builder_state state;
+	uint8_t buffer[2048];
+	struct spa_pod *param;
+	uint32_t index = 0;
+	struct spa_tag_info info;
+	int res;
+
+	pw_log_info("%p: %d:%d", s, direction, port_id);
+
+	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 2048);
+	spa_pod_builder_get_state(&b.b, &state);
+
+	while (true) {
+		void *tag_state = NULL;
+		spa_pod_builder_reset(&b.b, &state);
+		res = node_port_enum_params_sync(s, direction, port_id, SPA_PARAM_Tag,
+						&index, NULL, &param, &b.b);
+		if (res != 1) {
+			param = NULL;
+			break;
+		}
+		if ((res = spa_tag_parse(param, &info, &tag_state)) < 0)
+			return res;
+		if (info.direction == direction)
+			break;
+	}
+	return stream_set_param(impl, s, SPA_PARAM_Tag, 0, param);
 }
 
 static void convert_port_info(struct filter *impl, struct stream *s,
@@ -2833,13 +2898,13 @@ static void convert_port_info(struct filter *impl, struct stream *s,
 			switch (idx) {
 			case PORT_Latency:
 				s->in_recalc++;
-				res = recalc_latency(impl, s, direction, port_id);
+				res = recalc_stream_latency(impl, s, direction, port_id);
 				s->in_recalc--;
 				pw_log_debug("%p: latency: %d (%s)", s, res, spa_strerror(res));
 				break;
 			case PORT_Tag:
 				s->in_recalc++;
-				res = recalc_tag(impl, s, direction, port_id);
+				res = recalc_stream_tag(impl, s, direction, port_id);
 				s->in_recalc--;
 				pw_log_debug("%p: tag: %d (%s)", s, res, spa_strerror(res));
 				break;

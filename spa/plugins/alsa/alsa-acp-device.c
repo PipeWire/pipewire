@@ -168,18 +168,18 @@ static int replace_string(const char *str, const char *val, const char *rep,
 	return 0;
 }
 
-static const char *device_product_name(struct acp_device *dev)
+static const char *device_port_prop(struct acp_device *dev, const char *key)
 {
-	const char *product = NULL, *p;
+	const char *value = NULL, *p;
 	uint32_t i;
 
 	for (i = 0; i < dev->n_ports; i++) {
-		p = acp_dict_lookup(&dev->ports[i]->props, SPA_KEY_DEVICE_PRODUCT_NAME);
-		if (p == NULL || (product != NULL && !spa_streq(p, product)))
+		p = acp_dict_lookup(&dev->ports[i]->props, key);
+		if (p == NULL || (value != NULL && !spa_streq(p, value)))
 			return NULL;
-		product = p;
+		value = p;
 	}
-	return product;
+	return value;
 }
 
 static inline void iec958_codecs_to_json(const uint32_t *codecs, size_t n_codecs,
@@ -208,7 +208,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	char codecs[512];
 	struct spa_device_object_info info;
 	struct acp_card *card = this->card;
-	const char *alsa_path, *stream, *card_id, *bus, *product;
+	const char *alsa_path, *stream, *card_id, *bus, *product, *port_id;
 	struct spa_strbuf b;
 	const struct acp_encoder *encoder =
 			(profile->flags & ACP_PROFILE_ENCODER) &&
@@ -227,7 +227,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 
 	info.change_mask = SPA_DEVICE_OBJECT_CHANGE_MASK_PROPS;
 
-	items = alloca((dev->props.n_items + 17) * sizeof(*items));
+	items = alloca((dev->props.n_items + 18) * sizeof(*items));
 	n_items = 0;
 
 	snprintf(card_index, sizeof(card_index), "%d", card->index);
@@ -284,8 +284,10 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	snprintf(routes, sizeof(routes), "%d", dev->n_ports);
 	items[n_items++] = SPA_DICT_ITEM_INIT("device.routes", routes);
 
-	if ((product = device_product_name(dev)))
+	if ((product = device_port_prop(dev, SPA_KEY_DEVICE_PRODUCT_NAME)))
 		items[n_items++] = SPA_DICT_ITEM_INIT(ACP_KEY_HDMI_PRODUCT_NAME, product);
+	if ((port_id = device_port_prop(dev, ACP_KEY_HDMI_PORT_ID)))
+		items[n_items++] = SPA_DICT_ITEM_INIT(ACP_KEY_HDMI_PORT_ID, port_id);
 
 	acp_dict_for_each(it, &dev->props)
 		items[n_items++] = SPA_DICT_ITEM_INIT(it->key, it->value);

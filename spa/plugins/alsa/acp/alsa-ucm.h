@@ -317,8 +317,13 @@ struct pa_alsa_ucm_port_data {
     int eld_device; /* PCM device number */
 
     unsigned layout_channels; /* 0 for the default port */
+    const struct acp_encoder *encoder; /* NULL unless an encoder port */
     bool hidden; /* by api.acp.hidden-ports */
 };
+
+#define ACP_N_ENCODERS 4
+
+extern const struct acp_encoder encoder_codecs[ACP_N_ENCODERS];
 
 long pa_alsa_ucm_port_device_status(pa_alsa_ucm_port_data *data);
 

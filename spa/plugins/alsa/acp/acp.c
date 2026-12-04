@@ -197,6 +197,7 @@ static void device_free(void *data)
 	pa_proplist_free(dev->proplist);
 	pa_hashmap_free(dev->ports);
 	free(dev->device.format.map);
+	pa_xfree((char *)dev->device.encoder_alsa_path);
 }
 
 static inline void channelmap_to_acp(pa_channel_map *m, uint32_t *map)
@@ -551,10 +552,10 @@ static bool port_is_hdmi(const pa_alsa_device *dev,
 	return false;
 }
 
-static const struct acp_encoder encoder_codecs[] = {
+const struct acp_encoder encoder_codecs[ACP_N_ENCODERS] = {
 	{
 		.name = "ac3",
-		.description = N_("Digital Stereo (PipeWire AC-3 Encoder) - %s"),
+		.description = N_("Digital Stereo (PipeWire AC-3 Encoder)"),
 		.layout = "stereo",
 		.position = "[ FL, FR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
@@ -563,7 +564,7 @@ static const struct acp_encoder encoder_codecs[] = {
 	},
 	{
 		.name = "ac3",
-		.description = N_("Digital Surround 5.1 (PipeWire AC-3 Encoder) - %s"),
+		.description = N_("Digital Surround 5.1 (PipeWire AC-3 Encoder)"),
 		.layout = "5.1",
 		.position = "[ FL, FR, FC, LFE, SL, SR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
@@ -572,7 +573,7 @@ static const struct acp_encoder encoder_codecs[] = {
 	},
 	{
 		.name = "dts",
-		.description = N_("Digital Stereo (PipeWire DTS Core Encoder) - %s"),
+		.description = N_("Digital Stereo (PipeWire DTS Core Encoder)"),
 		.layout = "stereo",
 		.position = "[ FL, FR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
@@ -581,7 +582,7 @@ static const struct acp_encoder encoder_codecs[] = {
 	},
 	{
 		.name = "dts",
-		.description = N_("Digital Surround 5.1 (PipeWire DTS Core Encoder) - %s"),
+		.description = N_("Digital Surround 5.1 (PipeWire DTS Core Encoder)"),
 		.layout = "5.1",
 		.position = "[ FL, FR, FC, LFE, SL, SR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
@@ -680,7 +681,7 @@ static void add_encoder_profile(pa_card *impl, pa_alsa_device *dev,
 	ap = pa_xnew0(pa_alsa_profile, 1);
 	ap->profile_set = base->profile_set;
 	ap->name = name;
-	ap->description = pa_sprintf_malloc(_(encoder->description),
+	ap->description = pa_sprintf_malloc("%s - %s", _(encoder->description),
 			pa_strnull(port->description));
 	/* Keep lossy encoding below every normal profile for policy selection. */
 	ap->priority = 1;
@@ -728,6 +729,8 @@ static bool has_encoder_layout_mapping(pa_card *impl, pa_device_port *port,
 	return false;
 }
 
+static bool has_layouts(pa_alsa_device *dev);
+
 static void add_encoder_profiles(pa_card *impl)
 {
 	pa_alsa_device *dev;
@@ -737,16 +740,13 @@ static void add_encoder_profiles(pa_card *impl)
 		pa_device_port *port;
 		void *state;
 
+		/* outputs with layout ports offer the encoders as ports */
+		if (has_layouts(dev))
+			continue;
+
 		PA_HASHMAP_FOREACH(port, dev->ports, state) {
 			if (!port_is_hdmi(dev, port))
 				continue;
-			/* the surround ports are the same output as the stereo port,
-			 * so they would only duplicate its encoder profiles */
-			if (impl->use_ucm) {
-				pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(port);
-				if (data->layout_channels)
-					continue;
-			}
 			for (i = 0; i < ACP_N_ELEMENTS(encoder_codecs); i++) {
 				if (dev->mapping->channel_map.channels != encoder_codecs[i].channels &&
 				    has_encoder_layout_mapping(impl, port, encoder_codecs[i].channels))
@@ -2150,22 +2150,32 @@ static bool has_layouts(pa_alsa_device *dev)
 		spa_atob(pa_proplist_gets(d->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS));
 }
 
-static bool device_set_layout(pa_alsa_device *dev)
+static bool device_set_layout(pa_card *impl, pa_alsa_device *dev)
 {
 	static const uint32_t map[] = {
 		ACP_CHANNEL_FL, ACP_CHANNEL_FR, ACP_CHANNEL_LFE, ACP_CHANNEL_FC,
 		ACP_CHANNEL_RL, ACP_CHANNEL_RR, ACP_CHANNEL_SL, ACP_CHANNEL_SR,
 	};
+	const struct acp_encoder *encoder = NULL;
 	uint32_t channels = 2;
 	uint32_t *m;
+	bool changed;
 
 	if (dev->active_port) {
 		pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(dev->active_port);
 		if (data->layout_channels)
 			channels = data->layout_channels;
+		encoder = data->encoder;
 	}
+	if (encoder && !dev->device.encoder_alsa_path)
+		dev->device.encoder_alsa_path = make_encoded_alsa_path(impl, dev);
+	if (!dev->device.encoder_alsa_path)
+		encoder = NULL;
+	changed = encoder != dev->device.encoder;
+	dev->device.encoder = encoder;
+
 	if (channels == dev->device.format.channels || channels > SPA_N_ELEMENTS(map))
-		return false;
+		return changed;
 	if ((m = calloc(channels, sizeof(uint32_t))) == NULL)
 		return false;
 
@@ -2226,7 +2236,7 @@ static int device_enable(pa_card *impl, pa_alsa_mapping *mapping, pa_alsa_device
 		dev->active_port->port.flags |= ACP_PORT_ACTIVE;
 
 	if (has_layouts(dev))
-		device_set_layout(dev);
+		device_set_layout(impl, dev);
 	else if (impl->use_eld_channels ||
 	    (mapping->ucm_context.ucm_device &&
 	     spa_atob(pa_proplist_gets(mapping->ucm_context.ucm_device->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS)))) {
@@ -2796,7 +2806,7 @@ int acp_device_set_port(struct acp_device *dev, uint32_t port_index, uint32_t fl
 		res = pa_alsa_ucm_set_port(d->ucm_context, p);
 		sync_mixer(d, p);
 
-		if (has_layouts(d) && device_set_layout(d))
+		if (has_layouts(d) && device_set_layout(impl, d))
 			d->device.flags |= ACP_DEVICE_FORMAT_CHANGED;
 	} else {
 		pa_alsa_port_data *data;

@@ -210,9 +210,11 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	struct acp_card *card = this->card;
 	const char *alsa_path, *stream, *card_id, *bus, *product, *port_id;
 	struct spa_strbuf b;
-	const struct acp_encoder *encoder =
+	const struct acp_encoder *encoder = dev->encoder ? dev->encoder :
 			(profile->flags & ACP_PROFILE_ENCODER) &&
 			profile->encoder_device == dev ? profile->encoder : NULL;
+	const char *encoder_path = dev->encoder ? dev->encoder_alsa_path :
+			profile->encoder_alsa_path;
 
 	info = SPA_DEVICE_OBJECT_INFO_INIT();
 	info.type = SPA_TYPE_INTERFACE_Node;
@@ -235,14 +237,14 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	snprintf(card_name, sizeof(card_name), "%s", card_id ? card_id : card_index);
 
 	replace_string(dev->device_strings[0], "%f", card_index, device_name, sizeof(device_name));
-	alsa_path = encoder != NULL && profile->encoder_alsa_path != NULL ?
-			profile->encoder_alsa_path : device_name;
+	alsa_path = encoder != NULL && encoder_path != NULL ?
+			encoder_path : device_name;
 
 	snprintf(path, sizeof(path), "alsa:acp:%s:%d:%s", card_name, dev->index, stream);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_OBJECT_PATH, path);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PATH, alsa_path);
 	if ((dev->flags & ACP_DEVICE_UCM_DEVICE) &&
-	    !(encoder != NULL && profile->encoder_alsa_path != NULL))
+	    !(encoder != NULL && encoder_path != NULL))
 		items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_OPEN_UCM, "true");
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PCM_CARD, card_index);
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_API_ALSA_PCM_STREAM, stream);

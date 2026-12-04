@@ -35,6 +35,8 @@
 #include "alsa-util.h"
 #include "alsa-ucm.h"
 
+#include <spa/param/audio/iec958-types.h>
+
 #define PA_UCM_PRE_TAG_OUTPUT                       "[Out] "
 #define PA_UCM_PRE_TAG_INPUT                        "[In] "
 
@@ -1559,6 +1561,17 @@ void pa_alsa_ucm_add_port(
         layout_data->core_port->priority = priority - i - 1;
         pa_xfree(layout_name);
     }
+    for (i = 0; has_layouts && i < PA_ELEMENTSOF(encoder_codecs); i++) {
+        const struct acp_encoder *encoder = &encoder_codecs[i];
+        char *encoder_name = pa_sprintf_malloc("%s:%s-encoder%s", name, encoder->name,
+                encoder->channels == 2 ? "-stereo" : "");
+        pa_alsa_ucm_port_data *encoder_data = ucm_add_variant_port(hash, context, is_sink, ports, cp,
+                core, encoder_name, _(encoder->description), data, jack);
+
+        encoder_data->core_port->priority = priority - PA_ELEMENTSOF(eld_layouts) - i - 1;
+        encoder_data->encoder = encoder;
+        pa_xfree(encoder_name);
+    }
     if (has_layouts)
         pa_alsa_ucm_device_update_ports(dev);
 
@@ -2914,10 +2927,19 @@ static void device_add_hw_mute_jack(pa_alsa_ucm_device *device, pa_alsa_jack *ja
     pa_alsa_ucm_device_update_available(device);
 }
 
-/* Only allow layouts with at most as many channels as the ELD sets, which is the maximum, not the actual count */
-static bool layout_allowed(pa_alsa_ucm_port_data *port) {
-    const char *channels;
+/* Only allow layouts with at most as many channels as the ELD sets, which is the maximum, not the actual count,
+ * and encoders whose codec the ELD lists */
+static bool port_allowed(pa_alsa_ucm_port_data *port) {
+    const char *channels, *codecs;
 
+    if (port->encoder) {
+        const char *name = spa_type_audio_iec958_codec_to_short_name(port->encoder->iec958_codec);
+        char codec[32];
+
+        codecs = pa_proplist_gets(port->core_port->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
+        snprintf(codec, sizeof(codec), "\"%s\"", name);
+        return codecs != NULL && strstr(codecs, codec) != NULL;
+    }
     if (port->layout_channels == 0)
         return true;
 
@@ -2926,7 +2948,7 @@ static bool layout_allowed(pa_alsa_ucm_port_data *port) {
 }
 
 static pa_available_t port_available(pa_alsa_ucm_port_data *port) {
-    return layout_allowed(port) ? port->device->available : PA_AVAILABLE_NO;
+    return port_allowed(port) ? port->device->available : PA_AVAILABLE_NO;
 }
 
 void pa_alsa_ucm_device_update_ports(pa_alsa_ucm_device *device) {
@@ -2934,8 +2956,8 @@ void pa_alsa_ucm_device_update_ports(pa_alsa_ucm_device *device) {
     unsigned idx;
 
     PA_DYNARRAY_FOREACH(port, device->ucm_ports, idx) {
-        if (port->layout_channels) {
-            if (port->hidden || !layout_allowed(port))
+        if (port->layout_channels || port->encoder) {
+            if (port->hidden || !port_allowed(port))
                 port->core_port->port.flags |= ACP_PORT_HIDDEN;
             else
                 port->core_port->port.flags &= ~ACP_PORT_HIDDEN;

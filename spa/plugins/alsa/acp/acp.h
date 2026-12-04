@@ -186,7 +186,7 @@ struct acp_device;
 
 struct acp_encoder {
 	const char *name;		/**< AudioAdapter encoder selector and profile-name prefix. */
-	const char *description;	/**< Profile description format, including the port description. */
+	const char *description;	/**< Encoder profiles add the port description after it. */
 	const char *layout;		/**< AudioAdapter input layout. */
 	const char *position;		/**< SPA audio.position array. */
 	uint32_t iec958_codec;		/**< One of enum spa_audio_iec958_codec. */
@@ -266,6 +266,9 @@ struct acp_device {
 	int64_t latency_ns;
 	uint32_t codecs[32];
 	uint32_t n_codecs;
+
+	const struct acp_encoder *encoder;
+	const char *encoder_alsa_path;
 };
 
 struct acp_card_profile {

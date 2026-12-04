@@ -227,7 +227,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 
 	info.change_mask = SPA_DEVICE_OBJECT_CHANGE_MASK_PROPS;
 
-	items = alloca((dev->props.n_items + 16) * sizeof(*items));
+	items = alloca((dev->props.n_items + 17) * sizeof(*items));
 	n_items = 0;
 
 	snprintf(card_index, sizeof(card_index), "%d", card->index);

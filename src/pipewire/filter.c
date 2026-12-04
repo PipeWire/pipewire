@@ -105,9 +105,12 @@ struct stream {
 #define PORT_Tag	6
 #define N_PORT_PARAMS	7
 	struct spa_param_info params[N_PORT_PARAMS];
+	uint32_t convert_params_flags[N_PORT_PARAMS];
 
 	struct spa_io_buffers *io;
 	struct spa_io_rate_match *io_rate_match;
+	uint32_t have_requested;
+	uint64_t rate_size;
 
 	struct buffer buffers[MAX_BUFFERS];
 	uint32_t n_buffers;
@@ -116,6 +119,7 @@ struct stream {
 
 	struct queue dequeued;
 	struct queue queued;
+	uint64_t queued_size;
 
 	struct spa_latency_info latency[2];
 
@@ -123,6 +127,7 @@ struct stream {
 	uint32_t n_ports;
 
 	uint64_t convert_flags;
+	uint64_t convert_port_flags;
 	struct spa_handle *hnd_convert;
 	struct spa_node *convert;
 	struct spa_hook convert_listener;
@@ -131,7 +136,11 @@ struct stream {
 
 	struct spa_audio_info default_format;
 
+	unsigned in_recalc;
+	unsigned in_enum_sync;
+
 	unsigned have_format:1;
+	unsigned recheck_format:1;
 
 	/* from here is what the caller gets as user_data */
 	uint8_t user_data[0];
@@ -178,7 +187,7 @@ struct filter {
 
 	struct data data;
 	uintptr_t seq;
-	struct pw_time time;
+	struct pw_filter_port_info port_info;
 	uint64_t base_pos;
 	uint32_t clock_id;
 	uint32_t quantum;
@@ -700,7 +709,30 @@ static int impl_set_io(void *object, uint32_t id, void *data, size_t size)
 	return 0;
 }
 
-static int debug_params(struct filter *impl, struct spa_node *node,
+static int node_enum_params_sync(struct stream *s,
+		uint32_t id, uint32_t *index, const struct spa_pod *filter,
+		struct spa_pod **param, struct spa_pod_builder *builder)
+{
+	int res;
+	s->in_enum_sync++;
+	res = spa_node_enum_params_sync(s->convert, id, index, filter, param, builder);
+	s->in_enum_sync--;
+	return res;
+}
+static int node_port_enum_params_sync(struct stream *s,
+		enum spa_direction direction, uint32_t port_id,
+		uint32_t id, uint32_t *index, const struct spa_pod *filter,
+		struct spa_pod **param, struct spa_pod_builder *builder)
+{
+	int res;
+	s->in_enum_sync++;
+	res = spa_node_port_enum_params_sync(s->convert, direction, port_id, id, index,
+			filter, param, builder);
+	s->in_enum_sync--;
+	return res;
+}
+
+static int debug_params(struct filter *impl, struct stream *s,
 		enum spa_direction direction, uint32_t port_id, uint32_t id, struct spa_pod *filter,
 		const char *debug, int err)
 {
@@ -726,10 +758,8 @@ static int debug_params(struct filter *impl, struct spa_node *node,
 	state = 0;
 	while (true) {
 		spa_pod_builder_init(&b, buffer, sizeof(buffer));
-		res = spa_node_port_enum_params_sync(node,
-					direction, port_id,
-					id, &state,
-					NULL, &param, &b);
+		res = node_port_enum_params_sync(s, direction, port_id,
+					id, &state, NULL, &param, &b);
 		if (res != 1) {
 			if (res < 0)
 				pw_log_error("  error: %s", spa_strerror(res));
@@ -775,11 +805,11 @@ static int negotiate_buffers(struct filter *impl, struct stream *s)
 	param = find_param(impl, &s->param_list, SPA_PARAM_Buffers, 0);
 
 	state = 0;
-	if ((res = spa_node_port_enum_params_sync(s->convert,
+	if ((res = node_port_enum_params_sync(s,
 				SPA_DIRECTION_REVERSE(s->direction), 0,
 				SPA_PARAM_Buffers, &state,
 				param, &param, &b)) != 1) {
-		debug_params(impl, s->convert,
+		debug_params(impl, s,
 				SPA_DIRECTION_REVERSE(s->direction), 0,
 				SPA_PARAM_Buffers, param, "convert buffers", res);
 		return -ENOTSUP;
@@ -942,11 +972,11 @@ static int negotiate_format(struct filter *impl, struct stream *s)
 	format = find_param(impl, &s->param_list, SPA_PARAM_EnumFormat, 0);
 
 	state = 0;
-	if ((res = spa_node_port_enum_params_sync(s->convert,
+	if ((res = node_port_enum_params_sync(s,
 				SPA_DIRECTION_REVERSE(s->direction), 0,
 				SPA_PARAM_EnumFormat, &state,
 				format, &format, &b)) != 1) {
-		debug_params(impl, s->convert,
+		debug_params(impl, s,
 				SPA_DIRECTION_REVERSE(s->direction), 0,
 				SPA_PARAM_EnumFormat, format, "convert format", res);
 		res = -ENOTSUP;
@@ -1213,7 +1243,7 @@ static int add_port_config(struct filter *impl, struct stream *stream,
 			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(stream->direction),
 			SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format));
 
-	if (spa_node_enum_params_sync(stream->convert, id, &start, f1, &param, &b.b) > 0)
+	if (node_enum_params_sync(stream, id, &start, f1, &param, &b.b) > 0)
 		add_param(impl, stream, id, 0, param);
 
 	return 0;
@@ -1644,19 +1674,32 @@ static inline void copy_position(struct filter *impl)
 {
 	struct spa_io_position *p = impl->this.node->rt.position;
 
-	if (SPA_UNLIKELY(p != NULL)) {
-		SPA_SEQ_WRITE(impl->seq);
-		impl->time.now = p->clock.nsec;
-		impl->time.rate = p->clock.rate;
-		if (SPA_UNLIKELY(impl->clock_id != p->clock.id)) {
-			impl->base_pos = p->clock.position - impl->time.ticks;
+	SPA_SEQ_WRITE(impl->seq);
+
+	if (SPA_LIKELY(p != NULL)) {
+		impl->port_info.now = p->clock.nsec;
+		impl->port_info.rate = p->clock.rate;
+		if (SPA_UNLIKELY(impl->clock_id != p->clock.id ||
+		    SPA_FLAG_IS_SET(p->clock.flags, SPA_IO_CLOCK_FLAG_DISCONT))) {
+			impl->base_pos = p->clock.position - impl->port_info.ticks;
 			impl->clock_id = p->clock.id;
 		}
-		impl->time.ticks = p->clock.position - impl->base_pos;
-		impl->time.delay = 0;
+		if (SPA_FLAG_IS_SET(p->clock.flags, SPA_IO_CLOCK_FLAG_NO_RATE)) {
+			if (p->clock.rate.num == 0 || p->clock.rate.denom == 0) {
+				impl->port_info.ticks = p->clock.nsec;
+				impl->port_info.rate.num = 1;
+				impl->port_info.rate.denom = SPA_NSEC_PER_SEC;
+			} else {
+				impl->port_info.ticks = (p->clock.nsec * p->clock.rate.denom) /
+					(SPA_NSEC_PER_SEC * p->clock.rate.num);
+			}
+		} else {
+			impl->port_info.ticks = p->clock.position - impl->base_pos;
+		}
+		impl->port_info.delay = 0;
 		impl->quantum = p->clock.duration;
-		SPA_SEQ_WRITE(impl->seq);
 	}
+	SPA_SEQ_WRITE(impl->seq);
 }
 
 static int
@@ -1684,24 +1727,19 @@ static void call_drained(struct filter *impl)
 
 static inline uint32_t update_requested(struct filter *impl, struct stream *s)
 {
-	uint32_t index, id, res = 0;
+	uint32_t index, id;
 	struct buffer *buffer;
-	struct spa_io_rate_match *r = s->io_rate_match;
 
 	if (spa_ringbuffer_get_read_index(&s->dequeued.ring, &index) < 1)
 		return 0;
 
 	id = s->dequeued.ids[index & MASK_BUFFERS];
 	buffer = &s->buffers[id];
-	if (r) {
-		buffer->this.requested = r->size;
-		res = r->size > 0 ? 1 : 0;
-	} else {
-		buffer->this.requested = impl->quantum;
-		res = 1;
-	}
+	buffer->this.requested = s->rate_size;
+
 	pw_log_trace_fp("%p: %p update buffer:%u size:%"PRIu64, s, r, id, buffer->this.requested);
-	return res;
+
+	return s->have_requested;
 }
 
 static int impl_node_process(void *object)
@@ -1719,14 +1757,23 @@ static int impl_node_process(void *object)
 	/** first dequeue and recycle buffers */
 	spa_list_for_each(s, &impl->stream_list, link) {
 		struct spa_io_buffers *io = s->io;
+		struct spa_io_rate_match *r = s->io_rate_match;
 
 		if (SPA_UNLIKELY(io == NULL))
 			continue;
 
-		/* always for run convert, do process input and prepare the
+		/* always first run convert, do process input and prepare the
 		 * next requested size for output */
 		if (s->convert)
 			spa_node_process(s->convert);
+
+		if (SPA_LIKELY(r != NULL)) {
+			s->rate_size = r->size;
+			s->have_requested = s->rate_size != 0;
+		} else {
+			s->rate_size = impl->quantum;
+			s->have_requested = 1;
+		}
 
 		if (s->direction == SPA_DIRECTION_INPUT) {
 			if (SPA_LIKELY(io->status == SPA_STATUS_HAVE_DATA &&
@@ -1737,6 +1784,7 @@ static int impl_node_process(void *object)
 				push_queue(s, &s->dequeued, b);
 				drained = false;
 			}
+			s->queued_size = s->dequeued.incount;
 		} else {
 			if (SPA_LIKELY(io->status != SPA_STATUS_HAVE_DATA &&
 						io->buffer_id < s->n_buffers)) {
@@ -1791,6 +1839,7 @@ static int impl_node_process(void *object)
 				io->status = SPA_STATUS_NEED_DATA;
 				res |= SPA_STATUS_NEED_DATA;
 			}
+			s->queued_size = s->queued.outcount;
 			if (io->status == SPA_STATUS_HAVE_DATA &&
 			    s->convert != NULL )
 				spa_node_process(s->convert);
@@ -2702,6 +2751,109 @@ static void convert_event(void *data, const struct spa_node_info *info)
 	emit_node_info(impl, false);
 }
 
+static int recalc_latency(struct filter *impl, struct stream *s,
+		enum spa_direction direction, uint32_t port_id)
+{
+	struct spa_pod_builder b = { 0 };
+	uint8_t buffer[1024];
+	struct spa_pod *param;
+	uint32_t index = 0;
+	struct spa_latency_info latency;
+	int res;
+
+	pw_log_warn("%p: %d:%d", s, direction, port_id);
+
+	while (true) {
+		spa_pod_builder_init(&b, buffer, sizeof(buffer));
+		res = node_port_enum_params_sync(s, direction, port_id, SPA_PARAM_Latency,
+						&index, NULL, &param, &b);
+		if (res != 1) {
+			param = NULL;
+			break;
+		}
+		if ((res = spa_latency_parse(param, &latency)) < 0)
+			return res;
+		if (latency.direction == direction)
+			break;
+	}
+	res = stream_set_param(impl, s, SPA_PARAM_Latency, 0, param);
+	return res;
+}
+static int recalc_tag(struct filter *impl, struct stream *s,
+		enum spa_direction direction, uint32_t port_id)
+{
+	return 0;
+}
+
+static void convert_port_info(struct filter *impl, struct stream *s,
+		enum spa_direction direction, uint32_t port_id,
+		const struct spa_port_info *info)
+{
+	uint32_t i;
+	int res;
+
+	if (info == NULL)
+		return;
+
+	pw_log_debug("%p: convert port info %s %p %08"PRIx64, s,
+			s->direction == SPA_DIRECTION_INPUT ?
+				"Input" : "Output", info, info->change_mask);
+
+	s->convert_port_flags = info->flags;
+
+	if (info->change_mask & SPA_PORT_CHANGE_MASK_PARAMS) {
+		for (i = 0; i < info->n_params; i++) {
+			uint32_t idx;
+
+			switch (info->params[i].id) {
+			case SPA_PARAM_Latency:
+				idx = PORT_Latency;
+				break;
+			case SPA_PARAM_Tag:
+				idx = PORT_Tag;
+				break;
+			case SPA_PARAM_EnumFormat:
+				idx = PORT_EnumFormat;
+				break;
+			default:
+				continue;
+			}
+			pw_log_debug("%p %d %d %08x %08x", info, i, info->params[i].id,
+					info->params[i].flags, s->convert_params_flags[idx]);
+
+			if (!impl->add_listener &&
+			    s->convert_params_flags[idx] == info->params[i].flags)
+				continue;
+
+			s->convert_params_flags[idx] = info->params[i].flags;
+
+			if (impl->add_listener)
+				continue;
+
+			switch (idx) {
+			case PORT_Latency:
+				s->in_recalc++;
+				res = recalc_latency(impl, s, direction, port_id);
+				s->in_recalc--;
+				pw_log_debug("%p: latency: %d (%s)", s, res, spa_strerror(res));
+				break;
+			case PORT_Tag:
+				s->in_recalc++;
+				res = recalc_tag(impl, s, direction, port_id);
+				s->in_recalc--;
+				pw_log_debug("%p: tag: %d (%s)", s, res, spa_strerror(res));
+				break;
+			case PORT_EnumFormat:
+				pw_log_info("%p: new EnumFormat from converter", s);
+				/* we will renegotiate when restarting */
+				s->recheck_format = true;
+				break;
+			}
+			pw_log_debug("%p: param %d changed", s, info->params[i].id);
+		}
+	}
+}
+
 static void convert_port_event(void *data, enum spa_direction direction, uint32_t port,
 		const struct spa_port_info *info)
 {
@@ -2709,8 +2861,10 @@ static void convert_port_event(void *data, enum spa_direction direction, uint32_
 	struct filter *impl = s->filter;
 	struct port *p;
 
-	if (direction != s->direction && port == 0)
+	if (direction != s->direction && port == 0) {
+		convert_port_info(impl, s, direction, port, info);
 		return;
+	}
 
 	p = get_convert_port(impl, s, direction, port);
 
@@ -2729,6 +2883,8 @@ static void convert_result(void *data, int seq, int res, uint32_t type, const vo
 {
 	struct stream *s = data;
 	struct filter *impl = s->filter;
+	if (s->in_enum_sync)
+		return;
 	spa_node_emit_result(&impl->hooks, seq, res, type, result);
 }
 
@@ -3015,25 +3171,70 @@ int pw_filter_set_active(struct pw_filter *filter, bool active)
 SPA_EXPORT
 int pw_filter_get_time(struct pw_filter *filter, struct pw_time *time)
 {
+	struct pw_filter_port_info info;
+	int res;
+
+	res = pw_filter_get_port_info(filter, NULL, &info, sizeof(info));
+	time->now = info.now;
+	time->rate = info.rate;
+	time->ticks = info.ticks;
+
+	return res;
+}
+
+SPA_EXPORT
+int pw_filter_get_port_info(struct pw_filter *filter, void *port_data,
+		struct pw_filter_port_info *info, size_t info_size)
+{
 	struct filter *impl = SPA_CONTAINER_OF(filter, struct filter, this);
-	struct spa_io_position *p = filter->node->rt.position;
+	struct stream *s = SPA_CONTAINER_OF(port_data, struct stream, user_data);
+	uintptr_t seq1, seq2;
+	uint32_t quantum, index, rate_size;
+	int32_t avail_buffers;
+	uint64_t queued_size;
+	struct spa_latency_info *latency;
 
-	if (SPA_LIKELY(p != NULL)) {
-		impl->time.now = p->clock.nsec;
-		impl->time.rate = p->clock.rate;
-		if (SPA_UNLIKELY(impl->clock_id != p->clock.id ||
-		    SPA_FLAG_IS_SET(p->clock.flags, SPA_IO_CLOCK_FLAG_DISCONT))) {
-			impl->base_pos = p->clock.position - impl->time.ticks;
-			impl->clock_id = p->clock.id;
+	latency = s ? &s->latency[s->direction] : NULL;
+
+	do {
+		seq1 = SPA_SEQ_READ(impl->seq);
+		memcpy(info, &impl->port_info, SPA_MIN(info_size, sizeof(struct pw_filter_port_info)));
+		quantum = impl->quantum;
+		if (s) {
+			rate_size = s->rate_size;
+			queued_size = s->queued_size;
 		}
-		impl->time.ticks = p->clock.position - impl->base_pos;
-		impl->time.delay = 0;
-		*time = impl->time;
-	}
-	pw_log_trace("%p: %"PRIi64" %"PRIi64" %"PRIu64" %d/%d ", filter,
-			time->now, time->delay, time->ticks,
-			time->rate.num, time->rate.denom);
+		seq2 = SPA_SEQ_READ(impl->seq);
+	} while (!SPA_SEQ_READ_SUCCESS(seq1, seq2));
 
+	pw_log_info("%p: %"PRIi64" %"PRIi64" %"PRIu64" %d/%d %"PRIu64, s,
+			info->now, info->delay, info->ticks,
+			info->rate.num, info->rate.denom, info->queued);
+
+	if (s) {
+		if (s->direction == SPA_DIRECTION_INPUT)
+			info->queued = (int64_t)(queued_size - s->dequeued.outcount);
+		else
+			info->queued = (int64_t)(s->queued.incount - queued_size);
+
+		info->delay += (int64_t)(((latency->min_quantum + latency->max_quantum) / 2.0f) * quantum);
+		info->delay += (latency->min_rate + latency->max_rate) / 2;
+		if (info->rate.num != 0)
+			info->delay += ((latency->min_ns + latency->max_ns) / 2) *
+				(int64_t)info->rate.denom / ((int64_t)SPA_NSEC_PER_SEC * info->rate.num);
+
+		avail_buffers = spa_ringbuffer_get_read_index(&s->dequeued.ring, &index);
+		avail_buffers = SPA_CLAMP(avail_buffers, 0, (int32_t)s->n_buffers);
+
+		info->queued_buffers = s->n_buffers - avail_buffers;
+		info->avail_buffers = avail_buffers;
+		info->size = rate_size;
+
+		pw_log_trace_fp("%p: %"PRIu64" %"PRIu64" %"PRIu64" %"PRIu64" %d/%d", s,
+				s->dequeued.outcount, s->dequeued.incount,
+				s->queued.outcount, s->queued.incount,
+				avail_buffers, s->n_buffers);
+	}
 	return filter->state == PW_FILTER_STATE_STREAMING ? 0 : -EIO;
 }
 

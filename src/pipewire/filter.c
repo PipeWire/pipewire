@@ -1775,7 +1775,7 @@ static inline uint32_t update_requested(struct filter *impl, struct stream *s)
 	buffer = &s->buffers[id];
 	buffer->this.requested = s->rate_size;
 
-	pw_log_trace_fp("%p: %p update buffer:%u size:%"PRIu64, s, r, id, buffer->this.requested);
+	pw_log_trace_fp("%p: update buffer:%u size:%"PRIu64, s, id, buffer->this.requested);
 
 	return s->have_requested;
 }

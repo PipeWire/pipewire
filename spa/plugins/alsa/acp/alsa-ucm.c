@@ -1415,8 +1415,7 @@ static pa_device_port *ucm_get_port(
         pa_core *core,
         const char *name,
         const char *desc,
-        pa_alsa_jack *jack,
-        pa_device_port_type_t type) {
+        pa_alsa_jack *jack) {
 
     pa_device_port *port;
     pa_alsa_ucm_port_data *data;
@@ -1428,7 +1427,7 @@ static pa_device_port *ucm_get_port(
         pa_device_port_new_data_init(&port_data);
         pa_device_port_new_data_set_name(&port_data, name);
         pa_device_port_new_data_set_description(&port_data, desc);
-        pa_device_port_new_data_set_type(&port_data, type);
+        pa_device_port_new_data_set_type(&port_data, context->ucm_device->type);
         pa_device_port_new_data_set_direction(&port_data, is_sink ? PA_DIRECTION_OUTPUT : PA_DIRECTION_INPUT);
         if (jack)
             pa_device_port_new_data_set_availability_group(&port_data, jack->name);
@@ -1487,10 +1486,10 @@ void pa_alsa_ucm_add_port(
         spa_atob(pa_proplist_gets(dev->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS));
     if (has_layouts) {
         char *stereo = pa_sprintf_malloc("%s (Stereo)", desc);
-        port = ucm_get_port(context, is_sink, ports, core, name, stereo, jack, type);
+        port = ucm_get_port(context, is_sink, ports, core, name, stereo, jack);
         pa_xfree(stereo);
     } else
-        port = ucm_get_port(context, is_sink, ports, core, name, desc, jack, type);
+        port = ucm_get_port(context, is_sink, ports, core, name, desc, jack);
 
     data = PA_DEVICE_PORT_DATA(port);
     PA_HASHMAP_FOREACH_KV(verb_name, vol, is_sink ? dev->playback_volumes : dev->capture_volumes, state) {
@@ -1529,7 +1528,7 @@ void pa_alsa_ucm_add_port(
     for (i = 0; has_layouts && i < PA_ELEMENTSOF(eld_layouts); i++) {
         char *lname = pa_sprintf_malloc("%s:%s", name, eld_layouts[i].name);
         char *ldesc = pa_sprintf_malloc("%s (%s)", desc, eld_layouts[i].description);
-        pa_device_port *lport = ucm_get_port(context, is_sink, ports, core, lname, ldesc, jack, type);
+        pa_device_port *lport = ucm_get_port(context, is_sink, ports, core, lname, ldesc, jack);
         pa_alsa_ucm_port_data *ldata = PA_DEVICE_PORT_DATA(lport);
         pa_alsa_path *path;
 

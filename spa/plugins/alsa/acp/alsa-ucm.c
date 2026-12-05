@@ -1447,6 +1447,35 @@ static pa_device_port *ucm_get_port(
     return port;
 }
 
+static pa_alsa_ucm_port_data *ucm_add_variant_port(
+        pa_hashmap *hash,
+        pa_alsa_ucm_mapping_context *context,
+        bool is_sink,
+        pa_hashmap *ports,
+        pa_card_profile *cp,
+        pa_core *core,
+        const char *name,
+        const char *desc,
+        pa_alsa_ucm_port_data *data,
+        pa_alsa_jack *jack) {
+
+    const char *verb_name;
+    void *state;
+    pa_alsa_path *path;
+    pa_device_port *port = ucm_get_port(context, is_sink, ports, core, name, desc, jack);
+    pa_alsa_ucm_port_data *variant_data = PA_DEVICE_PORT_DATA(port);
+
+    PA_HASHMAP_FOREACH_KV(verb_name, path, data->paths, state)
+        if (!pa_hashmap_get(variant_data->paths, verb_name))
+            pa_hashmap_put(variant_data->paths, pa_xstrdup(verb_name), path);
+
+    if (cp)
+        pa_hashmap_put(port->profiles, cp->name, cp);
+    if (hash)
+        pa_hashmap_put(hash, port->name, port);
+    return variant_data;
+}
+
 void pa_alsa_ucm_add_port(
         pa_hashmap *hash,
         pa_alsa_ucm_mapping_context *context,
@@ -1526,24 +1555,15 @@ void pa_alsa_ucm_add_port(
     port->priority = priority;
 
     for (i = 0; has_layouts && i < PA_ELEMENTSOF(eld_layouts); i++) {
-        char *lname = pa_sprintf_malloc("%s:%s", name, eld_layouts[i].name);
-        char *ldesc = pa_sprintf_malloc("%s (%s)", desc, eld_layouts[i].description);
-        pa_device_port *lport = ucm_get_port(context, is_sink, ports, core, lname, ldesc, jack);
-        pa_alsa_ucm_port_data *ldata = PA_DEVICE_PORT_DATA(lport);
-        pa_alsa_path *path;
+        char *layout_name = pa_sprintf_malloc("%s:%s", name, eld_layouts[i].name);
+        char *layout_desc = pa_sprintf_malloc("%s (%s)", desc, eld_layouts[i].description);
+        pa_alsa_ucm_port_data *layout_data = ucm_add_variant_port(hash, context, is_sink, ports, cp,
+                core, layout_name, layout_desc, data, jack);
 
-        PA_HASHMAP_FOREACH_KV(verb_name, path, data->paths, state)
-            if (!pa_hashmap_get(ldata->paths, verb_name))
-                pa_hashmap_put(ldata->paths, pa_xstrdup(verb_name), path);
-
-        ldata->layout_channels = eld_layouts[i].channels;
-        lport->priority = priority - i - 1;
-        if (cp)
-            pa_hashmap_put(lport->profiles, cp->name, cp);
-        if (hash)
-            pa_hashmap_put(hash, lport->name, lport);
-        pa_xfree(lname);
-        pa_xfree(ldesc);
+        layout_data->layout_channels = eld_layouts[i].channels;
+        layout_data->core_port->priority = priority - i - 1;
+        pa_xfree(layout_name);
+        pa_xfree(layout_desc);
     }
     if (has_layouts)
         pa_alsa_ucm_device_update_ports(dev);

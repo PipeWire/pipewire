@@ -1506,19 +1506,15 @@ void pa_alsa_ucm_add_port(
 
     dev_name = pa_proplist_gets(dev->proplist, PA_ALSA_PROP_UCM_NAME);
     name = pa_sprintf_malloc("%s%s", is_sink ? PA_UCM_PRE_TAG_OUTPUT : PA_UCM_PRE_TAG_INPUT, dev_name);
-    desc = pa_xstrdup(pa_proplist_gets(dev->proplist, PA_ALSA_PROP_UCM_DESCRIPTION));
     priority = is_sink ? dev->playback_priority : dev->capture_priority;
     jack = ucm_get_jack(context->ucm, dev);
     type = dev->type;
 
     has_layouts = is_sink && type == PA_DEVICE_PORT_TYPE_HDMI &&
         spa_atob(pa_proplist_gets(dev->proplist, PA_ALSA_PROP_UCM_ELD_CHANNELS));
-    if (has_layouts) {
-        char *stereo = pa_sprintf_malloc("%s (Stereo)", desc);
-        port = ucm_get_port(context, is_sink, ports, core, name, stereo, jack);
-        pa_xfree(stereo);
-    } else
-        port = ucm_get_port(context, is_sink, ports, core, name, desc, jack);
+    desc = pa_xstrdup(has_layouts ? "Stereo" :
+            pa_proplist_gets(dev->proplist, PA_ALSA_PROP_UCM_DESCRIPTION));
+    port = ucm_get_port(context, is_sink, ports, core, name, desc, jack);
 
     data = PA_DEVICE_PORT_DATA(port);
     PA_HASHMAP_FOREACH_KV(verb_name, vol, is_sink ? dev->playback_volumes : dev->capture_volumes, state) {
@@ -1556,14 +1552,12 @@ void pa_alsa_ucm_add_port(
 
     for (i = 0; has_layouts && i < PA_ELEMENTSOF(eld_layouts); i++) {
         char *layout_name = pa_sprintf_malloc("%s:%s", name, eld_layouts[i].name);
-        char *layout_desc = pa_sprintf_malloc("%s (%s)", desc, eld_layouts[i].description);
         pa_alsa_ucm_port_data *layout_data = ucm_add_variant_port(hash, context, is_sink, ports, cp,
-                core, layout_name, layout_desc, data, jack);
+                core, layout_name, eld_layouts[i].description, data, jack);
 
         layout_data->layout_channels = eld_layouts[i].channels;
         layout_data->core_port->priority = priority - i - 1;
         pa_xfree(layout_name);
-        pa_xfree(layout_desc);
     }
     if (has_layouts)
         pa_alsa_ucm_device_update_ports(dev);

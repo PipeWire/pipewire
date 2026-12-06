@@ -12,6 +12,7 @@
 #include <gst/gst.h>
 #include <gst/base/gstpushsrc.h>
 
+#include <gst/audio/audio.h>
 #include <gst/video/video.h>
 
 #include <pipewire/pipewire.h>
@@ -71,6 +72,7 @@ struct _GstPipeWireSrc {
 
   enum spa_media_type media_type;
   gboolean is_rawvideo;
+  GstAudioInfo audio_info;
   GstVideoInfo video_info;
 #ifdef HAVE_GSTREAMER_DMA_DRM
   GstVideoInfoDmaDrm drm_info;

@@ -796,6 +796,7 @@ static GstBuffer *dequeue_buffer(GstPipeWireSrc *pwsrc)
   struct pw_time time;
   gboolean use_pool;
   guint i;
+  gsize buf_size;
   guint64 pts, dts, ticks, delay;
   gint64 dts_offset;
 
@@ -899,16 +900,6 @@ static GstBuffer *dequeue_buffer(GstPipeWireSrc *pwsrc)
   GST_BUFFER_OFFSET (buf) = h ? h->seq : GST_BUFFER_OFFSET_NONE;
   GST_BUFFER_PTS (buf) = pts;
   GST_BUFFER_DTS (buf) = dts;
-
-  if (pwsrc->media_type == SPA_MEDIA_TYPE_video) {
-    if (pwsrc->video_info.fps_n) {
-      GST_BUFFER_DURATION (buf) = gst_util_uint64_scale (GST_SECOND,
-          pwsrc->video_info.fps_d, pwsrc->video_info.fps_n);
-    }
-  } else {
-    GST_BUFFER_DURATION (buf) = gst_util_uint64_scale (GST_SECOND,
-        time.size * time.rate.num, time.rate.denom);
-  }
 
   crop = data->crop;
   if (crop && spa_meta_region_is_valid(crop)) {
@@ -1020,11 +1011,25 @@ static GstBuffer *dequeue_buffer(GstPipeWireSrc *pwsrc)
     pwsrc->buf_to_release = data->buf;
   }
 
-  if (gst_buffer_get_size(buf) == 0)
+  buf_size = gst_buffer_get_size (buf);
+  if (buf_size == 0)
   {
     GST_ERROR_OBJECT(pwsrc, "Buffer is empty, dropping this");
     gst_buffer_unref(buf);
-    buf = NULL;
+    return NULL;
+  }
+
+  if (pwsrc->media_type == SPA_MEDIA_TYPE_video) {
+    if (pwsrc->video_info.fps_n) {
+      GST_BUFFER_DURATION (buf) = gst_util_uint64_scale (GST_SECOND,
+          pwsrc->video_info.fps_d, pwsrc->video_info.fps_n);
+    }
+  } else if (pwsrc->media_type == SPA_MEDIA_TYPE_audio) {
+    if (GST_AUDIO_INFO_IS_VALID (&pwsrc->audio_info)) {
+      GST_BUFFER_DURATION (buf) = GST_FRAMES_TO_CLOCK_TIME (
+          buf_size / GST_AUDIO_INFO_BPF (&pwsrc->audio_info),
+          GST_AUDIO_INFO_RATE (&pwsrc->audio_info));
+    }
   }
 
   return buf;
@@ -1440,6 +1445,8 @@ handle_format_change (GstPipeWireSrc *pwsrc,
   g_autoptr (GstCaps) pw_peer_caps = NULL;
 
   g_clear_pointer (&pwsrc->caps, gst_caps_unref);
+  gst_audio_info_init (&pwsrc->audio_info);
+
   if (param == NULL) {
     GST_DEBUG_OBJECT (pwsrc, "clear format");
     pwsrc->negotiated = FALSE;
@@ -1522,6 +1529,7 @@ handle_format_change (GstPipeWireSrc *pwsrc,
         pwsrc->use_bufferpool = USE_BUFFERPOOL_NO;
 
       pwsrc->media_type = SPA_MEDIA_TYPE_audio;
+      gst_audio_info_from_caps (&pwsrc->audio_info, pwsrc->caps);
     }
   } else {
     pwsrc->negotiated = FALSE;

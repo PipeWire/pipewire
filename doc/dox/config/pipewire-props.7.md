@@ -448,6 +448,10 @@ manager should not fall back to linking it to the default target.
 @PAR@ node-prop  node.dont-move = false
 Whether the node target may be changed using metadata.
 
+@PAR@ node-prop  node.follow-default-target = true
+Whether a node whose explicit target is the default follows the default when it changes. Unlike
+node.dont-move, the target can be changed by metadata.
+
 @PAR@ node-prop  node.passive = false
 \parblock
 This can be used to configure the port.passive property for all ports of this node.

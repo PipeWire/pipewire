@@ -13,8 +13,8 @@ msgstr ""
 "Project-Id-Version: pipewire.master-tx\n"
 "Report-Msgid-Bugs-To: https://gitlab.freedesktop.org/pipewire/pipewire/-/"
 "issues\n"
-"POT-Creation-Date: 2026-05-21 15:13+0000\n"
-"PO-Revision-Date: 2026-05-26 09:29+0800\n"
+"POT-Creation-Date: 2026-12-04 10:16+0000\n"
+"PO-Revision-Date: 2026-12-06 09:14+0800\n"
 "Last-Translator: lumingzh <lumingzh@qq.com>\n"
 "Language-Team: Chinese (China) <i18n-zh@googlegroups.com>\n"
 "Language: zh_CN\n"
@@ -22,7 +22,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Launchpad-Export-Date: 2016-03-22 13:23+0000\n"
-"X-Generator: Gtranslator 50.0\n"
+"X-Generator: Gtranslator 51.0\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 #: src/daemon/pipewire.c:29
@@ -50,8 +50,8 @@ msgstr "PipeWire 多媒体系统"
 msgid "Start the PipeWire Media System"
 msgstr "启动 PipeWire 多媒体系统"
 
-#: src/modules/module-protocol-pulse/modules/module-tunnel-sink.c:177
-#: src/modules/module-protocol-pulse/modules/module-tunnel-source.c:177
+#: src/modules/module-protocol-pulse/modules/pulse-module-tunnel-sink.c:164
+#: src/modules/module-protocol-pulse/modules/pulse-module-tunnel-source.c:164
 #, c-format
 msgid "Tunnel to %s%s%s"
 msgstr "至 %s%s%s 的隧道"
@@ -60,21 +60,21 @@ msgstr "至 %s%s%s 的隧道"
 msgid "Dummy Output"
 msgstr "虚拟输出"
 
-#: src/modules/module-pulse-tunnel.c:761
+#: src/modules/module-pulse-tunnel.c:765
 #, c-format
 msgid "Tunnel for %s@%s"
 msgstr "用于 %s@%s 的隧道"
 
-#: src/modules/module-zeroconf-discover.c:309
+#: src/modules/module-zeroconf-discover.c:329
 msgid "Unknown device"
 msgstr "未知设备"
 
-#: src/modules/module-zeroconf-discover.c:321
+#: src/modules/module-zeroconf-discover.c:341
 #, c-format
 msgid "%s on %s@%s"
 msgstr "%2$s@%3$s 上的 %1$s"
 
-#: src/modules/module-zeroconf-discover.c:325
+#: src/modules/module-zeroconf-discover.c:345
 #, c-format
 msgid "%s on %s"
 msgstr "%2$s 上的 %1$s"
@@ -221,12 +221,12 @@ msgstr ""
 "  -c, --midi-clip                       MIDI 剪辑模式\n"
 "\n"
 
-#: src/tools/pw-cat.c:1875
+#: src/tools/pw-cat.c:1859
 #, c-format
 msgid "Supported containers and extensions:\n"
 msgstr "支持的容器和扩展：\n"
 
-#: src/tools/pw-cli.c:2398
+#: src/tools/pw-cli.c:2410
 #, c-format
 msgid ""
 "%s [options] [command]\n"
@@ -244,16 +244,36 @@ msgstr ""
 "  -m, --monitor                         监视器活动\n"
 "\n"
 
-#: spa/plugins/alsa/acp/acp.c:362
+#: spa/plugins/alsa/acp/acp.c:378
 msgid "Pro Audio"
 msgstr "专业音频"
 
-#: spa/plugins/alsa/acp/acp.c:536 spa/plugins/alsa/acp/alsa-mixer.c:4700
-#: spa/plugins/bluez5/bluez5-device.c:2163
+#: spa/plugins/alsa/acp/acp.c:557
+#, c-format
+msgid "Digital Stereo (PipeWire AC-3 Encoder) - %s"
+msgstr "数字立体声 (PipeWire AC-3 编码器) - %s"
+
+#: spa/plugins/alsa/acp/acp.c:566
+#, c-format
+msgid "Digital Surround 5.1 (PipeWire AC-3 Encoder) - %s"
+msgstr "数字环绕 5.1 (PipeWire AC-3 编码器) - %s"
+
+#: spa/plugins/alsa/acp/acp.c:575
+#, c-format
+msgid "Digital Stereo (PipeWire DTS Core Encoder) - %s"
+msgstr "数字立体声 (PipeWire DTS 核心编码器) - %s"
+
+#: spa/plugins/alsa/acp/acp.c:584
+#, c-format
+msgid "Digital Surround 5.1 (PipeWire DTS Core Encoder) - %s"
+msgstr "数字环绕 5.1 (PipeWire DTS 核心编码器) - %s"
+
+#: spa/plugins/alsa/acp/acp.c:779 spa/plugins/alsa/acp/alsa-mixer.c:4739
+#: spa/plugins/bluez5/bluez5-device.c:2252
 msgid "Off"
 msgstr "关"
 
-#: spa/plugins/alsa/acp/acp.c:619
+#: spa/plugins/alsa/acp/acp.c:869
 #, c-format
 msgid "%s [ALSA UCM error]"
 msgstr "%s [ALSA UCM 错误]"
@@ -281,7 +301,7 @@ msgstr "输入插孔"
 
 #: spa/plugins/alsa/acp/alsa-mixer.c:2727
 #: spa/plugins/alsa/acp/alsa-mixer.c:2811
-#: spa/plugins/bluez5/bluez5-device.c:2596
+#: spa/plugins/bluez5/bluez5-device.c:2688
 msgid "Microphone"
 msgstr "话筒"
 
@@ -347,15 +367,15 @@ msgid "No Bass Boost"
 msgstr "无重低音增强"
 
 #: spa/plugins/alsa/acp/alsa-mixer.c:2742
-#: spa/plugins/bluez5/bluez5-device.c:2602
+#: spa/plugins/bluez5/bluez5-device.c:2694
 msgid "Speaker"
 msgstr "扬声器"
 
 #. Don't call it "headset", the HF one has the mic
 #: spa/plugins/alsa/acp/alsa-mixer.c:2743
 #: spa/plugins/alsa/acp/alsa-mixer.c:2821
-#: spa/plugins/bluez5/bluez5-device.c:2608
-#: spa/plugins/bluez5/bluez5-device.c:2675
+#: spa/plugins/bluez5/bluez5-device.c:2700
+#: spa/plugins/bluez5/bluez5-device.c:2767
 msgid "Headphones"
 msgstr "模拟耳机"
 
@@ -432,15 +452,15 @@ msgstr "语音输入"
 msgid "Virtual Surround 7.1"
 msgstr "虚拟环绕 7.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4523
+#: spa/plugins/alsa/acp/alsa-mixer.c:4562
 msgid "Analog Mono"
 msgstr "模拟单声道"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4524
+#: spa/plugins/alsa/acp/alsa-mixer.c:4563
 msgid "Analog Mono (Left)"
 msgstr "模拟单声道 (左声道)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4525
+#: spa/plugins/alsa/acp/alsa-mixer.c:4564
 msgid "Analog Mono (Right)"
 msgstr "模拟单声道 (右声道)"
 
@@ -449,142 +469,142 @@ msgstr "模拟单声道 (右声道)"
 #. * here would lead to the source name to become "Analog Stereo Input
 #. * Input". The same logic applies to analog-stereo-output,
 #. * multichannel-input and multichannel-output.
-#: spa/plugins/alsa/acp/alsa-mixer.c:4526
-#: spa/plugins/alsa/acp/alsa-mixer.c:4534
-#: spa/plugins/alsa/acp/alsa-mixer.c:4535
+#: spa/plugins/alsa/acp/alsa-mixer.c:4565
+#: spa/plugins/alsa/acp/alsa-mixer.c:4573
+#: spa/plugins/alsa/acp/alsa-mixer.c:4574
 msgid "Analog Stereo"
 msgstr "模拟立体声"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4527
+#: spa/plugins/alsa/acp/alsa-mixer.c:4566
 msgid "Mono"
 msgstr "单声道"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4528
+#: spa/plugins/alsa/acp/alsa-mixer.c:4567
 msgid "Stereo"
 msgstr "立体声"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4536
-#: spa/plugins/alsa/acp/alsa-mixer.c:4694
-#: spa/plugins/bluez5/bluez5-device.c:2584
+#: spa/plugins/alsa/acp/alsa-mixer.c:4575
+#: spa/plugins/alsa/acp/alsa-mixer.c:4733
+#: spa/plugins/bluez5/bluez5-device.c:2676
 msgid "Headset"
 msgstr "耳机"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4537
-#: spa/plugins/alsa/acp/alsa-mixer.c:4695
+#: spa/plugins/alsa/acp/alsa-mixer.c:4576
+#: spa/plugins/alsa/acp/alsa-mixer.c:4734
 msgid "Speakerphone"
 msgstr "扬声麦克风"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4538
-#: spa/plugins/alsa/acp/alsa-mixer.c:4539
+#: spa/plugins/alsa/acp/alsa-mixer.c:4577
+#: spa/plugins/alsa/acp/alsa-mixer.c:4578
 msgid "Multichannel"
 msgstr "多声道"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4540
+#: spa/plugins/alsa/acp/alsa-mixer.c:4579
 msgid "Analog Surround 2.1"
 msgstr "模拟环绕 2.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4541
+#: spa/plugins/alsa/acp/alsa-mixer.c:4580
 msgid "Analog Surround 3.0"
 msgstr "模拟环绕 3.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4542
+#: spa/plugins/alsa/acp/alsa-mixer.c:4581
 msgid "Analog Surround 3.1"
 msgstr "模拟环绕 3.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4543
+#: spa/plugins/alsa/acp/alsa-mixer.c:4582
 msgid "Analog Surround 4.0"
 msgstr "模拟环绕 4.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4544
+#: spa/plugins/alsa/acp/alsa-mixer.c:4583
 msgid "Analog Surround 4.1"
 msgstr "模拟环绕 4.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4545
+#: spa/plugins/alsa/acp/alsa-mixer.c:4584
 msgid "Analog Surround 5.0"
 msgstr "模拟环绕 5.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4546
+#: spa/plugins/alsa/acp/alsa-mixer.c:4585
 msgid "Analog Surround 5.1"
 msgstr "模拟环绕 5.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4547
+#: spa/plugins/alsa/acp/alsa-mixer.c:4586
 msgid "Analog Surround 6.0"
 msgstr "模拟环绕 6.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4548
+#: spa/plugins/alsa/acp/alsa-mixer.c:4587
 msgid "Analog Surround 6.1"
 msgstr "模拟环绕 6.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4549
+#: spa/plugins/alsa/acp/alsa-mixer.c:4588
 msgid "Analog Surround 7.0"
 msgstr "模拟环绕 7.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4550
+#: spa/plugins/alsa/acp/alsa-mixer.c:4589
 msgid "Analog Surround 7.1"
 msgstr "模拟环绕 7.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4551
+#: spa/plugins/alsa/acp/alsa-mixer.c:4590
 msgid "Digital Stereo (IEC958)"
 msgstr "数字立体声 (IEC958)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4552
+#: spa/plugins/alsa/acp/alsa-mixer.c:4591
 msgid "Digital Surround 4.0 (IEC958/AC3)"
 msgstr "数字环绕 4.0 (IEC958/AC3)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4553
+#: spa/plugins/alsa/acp/alsa-mixer.c:4592
 msgid "Digital Surround 5.1 (IEC958/AC3)"
 msgstr "数字环绕 5.1 (IEC958/AC3)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4554
+#: spa/plugins/alsa/acp/alsa-mixer.c:4593
 msgid "Digital Surround 5.1 (IEC958/DTS)"
 msgstr "数字环绕 5.1 (IEC958/DTS)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4555
+#: spa/plugins/alsa/acp/alsa-mixer.c:4594
 msgid "Digital Stereo (HDMI)"
 msgstr "数字立体声 (HDMI)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4556
+#: spa/plugins/alsa/acp/alsa-mixer.c:4595
 msgid "Digital Surround 5.1 (HDMI)"
 msgstr "数字环绕 5.1 (HDMI)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4557
+#: spa/plugins/alsa/acp/alsa-mixer.c:4596
 msgid "Chat"
 msgstr "语音"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4558
+#: spa/plugins/alsa/acp/alsa-mixer.c:4597
 msgid "Game"
 msgstr "游戏"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4692
+#: spa/plugins/alsa/acp/alsa-mixer.c:4731
 msgid "Analog Mono Duplex"
 msgstr "模拟单声道双工"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4693
+#: spa/plugins/alsa/acp/alsa-mixer.c:4732
 msgid "Analog Stereo Duplex"
 msgstr "模拟立体声双工"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4696
+#: spa/plugins/alsa/acp/alsa-mixer.c:4735
 msgid "Digital Stereo Duplex (IEC958)"
 msgstr "数字立体声双工 (IEC958)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4697
+#: spa/plugins/alsa/acp/alsa-mixer.c:4736
 msgid "Multichannel Duplex"
 msgstr "多声道双工"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4698
+#: spa/plugins/alsa/acp/alsa-mixer.c:4737
 msgid "Stereo Duplex"
 msgstr "模拟立体声双工"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4699
+#: spa/plugins/alsa/acp/alsa-mixer.c:4738
 msgid "Mono Chat + 7.1 Surround"
 msgstr "单声道语音 + 7.1 环绕声"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4800
+#: spa/plugins/alsa/acp/alsa-mixer.c:4839
 #, c-format
 msgid "%s Output"
 msgstr "%s 输出"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4808
+#: spa/plugins/alsa/acp/alsa-mixer.c:4847
 #, c-format
 msgid "%s Input"
 msgstr "%s 输入"
@@ -652,117 +672,117 @@ msgstr[0] ""
 msgid "(invalid)"
 msgstr "(无效)"
 
-#: spa/plugins/alsa/acp/compat.c:194
+#: spa/plugins/alsa/acp/compat.c:200
 msgid "Built-in Audio"
 msgstr "内置音频"
 
-#: spa/plugins/alsa/acp/compat.c:199
+#: spa/plugins/alsa/acp/compat.c:205
 msgid "Modem"
 msgstr "调制解调器"
 
-#: spa/plugins/bluez5/bluez5-device.c:2174
+#: spa/plugins/bluez5/bluez5-device.c:2263
 msgid "Audio Gateway (A2DP Source & HSP/HFP AG)"
 msgstr "音频网关 (A2DP 信源 或 HSP/HFP 网关)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2203
+#: spa/plugins/bluez5/bluez5-device.c:2292
 msgid "Audio Streaming for Hearing Aids (ASHA Sink)"
 msgstr "助听器音频流 (ASHA 信宿)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2246
+#: spa/plugins/bluez5/bluez5-device.c:2337
 #, c-format
 msgid "High Fidelity Playback (A2DP Sink, codec %s)"
 msgstr "高保真回放 (A2DP 信宿, 编码 %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2249
+#: spa/plugins/bluez5/bluez5-device.c:2340
 #, c-format
 msgid "High Fidelity Duplex (A2DP Source/Sink, codec %s)"
 msgstr "高保真双工 (A2DP 信源/信宿, 编码 %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2257
+#: spa/plugins/bluez5/bluez5-device.c:2348
 msgid "High Fidelity Playback (A2DP Sink)"
 msgstr "高保真回放 (A2DP 信宿)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2259
+#: spa/plugins/bluez5/bluez5-device.c:2350
 msgid "High Fidelity Duplex (A2DP Source/Sink)"
 msgstr "高保真双工 (A2DP 信源/信宿)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2281
+#: spa/plugins/bluez5/bluez5-device.c:2372
 msgid "Auto: Prefer Quality (A2DP)"
 msgstr "自动：质量优先 (A2DP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2286
+#: spa/plugins/bluez5/bluez5-device.c:2377
 msgid "Auto: Prefer Latency (A2DP)"
 msgstr "自动：延迟优先 (A2DP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2366
+#: spa/plugins/bluez5/bluez5-device.c:2457
 #, c-format
 msgid "High Fidelity Playback (BAP Sink, codec %s)"
 msgstr "高保真回放 (BAP 信宿, 编码 %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2371
+#: spa/plugins/bluez5/bluez5-device.c:2462
 #, c-format
 msgid "High Fidelity Input (BAP Source, codec %s)"
 msgstr "高保真输入 (BAP 信源, 编码 %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2375
+#: spa/plugins/bluez5/bluez5-device.c:2466
 #, c-format
 msgid "High Fidelity Duplex (BAP Source/Sink, codec %s)"
 msgstr "高保真双工 (BAP 信源/信宿, 编码 %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2384
+#: spa/plugins/bluez5/bluez5-device.c:2475
 msgid "High Fidelity Playback (BAP Sink)"
 msgstr "高保真回放 (BAP 信宿)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2388
+#: spa/plugins/bluez5/bluez5-device.c:2479
 msgid "High Fidelity Input (BAP Source)"
 msgstr "高保真输入 (BAP 信源)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2391
+#: spa/plugins/bluez5/bluez5-device.c:2482
 msgid "High Fidelity Duplex (BAP Source/Sink)"
 msgstr "高保真双工 (BAP 信源/信宿)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2431
+#: spa/plugins/bluez5/bluez5-device.c:2522
 #, c-format
 msgid "Headset Head Unit (HSP/HFP, codec %s)"
 msgstr "头戴式耳机单元 (HSP/HFP, 编码 %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2585
-#: spa/plugins/bluez5/bluez5-device.c:2590
-#: spa/plugins/bluez5/bluez5-device.c:2597
-#: spa/plugins/bluez5/bluez5-device.c:2603
-#: spa/plugins/bluez5/bluez5-device.c:2609
-#: spa/plugins/bluez5/bluez5-device.c:2615
-#: spa/plugins/bluez5/bluez5-device.c:2621
-#: spa/plugins/bluez5/bluez5-device.c:2627
-#: spa/plugins/bluez5/bluez5-device.c:2633
+#: spa/plugins/bluez5/bluez5-device.c:2677
+#: spa/plugins/bluez5/bluez5-device.c:2682
+#: spa/plugins/bluez5/bluez5-device.c:2689
+#: spa/plugins/bluez5/bluez5-device.c:2695
+#: spa/plugins/bluez5/bluez5-device.c:2701
+#: spa/plugins/bluez5/bluez5-device.c:2707
+#: spa/plugins/bluez5/bluez5-device.c:2713
+#: spa/plugins/bluez5/bluez5-device.c:2719
+#: spa/plugins/bluez5/bluez5-device.c:2725
 msgid "Handsfree"
 msgstr "免提"
 
-#: spa/plugins/bluez5/bluez5-device.c:2591
+#: spa/plugins/bluez5/bluez5-device.c:2683
 msgid "Handsfree (HFP)"
 msgstr "免提（HFP）"
 
-#: spa/plugins/bluez5/bluez5-device.c:2614
+#: spa/plugins/bluez5/bluez5-device.c:2706
 msgid "Portable"
 msgstr "便携式"
 
-#: spa/plugins/bluez5/bluez5-device.c:2620
+#: spa/plugins/bluez5/bluez5-device.c:2712
 msgid "Car"
 msgstr "车内"
 
-#: spa/plugins/bluez5/bluez5-device.c:2626
+#: spa/plugins/bluez5/bluez5-device.c:2718
 msgid "HiFi"
 msgstr "高保真"
 
-#: spa/plugins/bluez5/bluez5-device.c:2632
+#: spa/plugins/bluez5/bluez5-device.c:2724
 msgid "Phone"
 msgstr "电话"
 
-#: spa/plugins/bluez5/bluez5-device.c:2639
+#: spa/plugins/bluez5/bluez5-device.c:2731
 msgid "Bluetooth"
 msgstr "蓝牙"
 
-#: spa/plugins/bluez5/bluez5-device.c:2640
+#: spa/plugins/bluez5/bluez5-device.c:2732
 msgid "Bluetooth Handsfree"
 msgstr "蓝牙免提"
 

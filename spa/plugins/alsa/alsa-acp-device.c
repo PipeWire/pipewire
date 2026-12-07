@@ -210,6 +210,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	struct spa_device_object_info info;
 	struct acp_card *card = this->card;
 	const char *alsa_path, *stream, *card_id, *bus, *product, *port_id;
+	const char *profile_desc = NULL;
 	struct spa_strbuf b;
 	const struct acp_encoder *encoder = dev->encoder ? dev->encoder :
 			(profile->flags & ACP_PROFILE_ENCODER) &&
@@ -230,7 +231,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 
 	info.change_mask = SPA_DEVICE_OBJECT_CHANGE_MASK_PROPS;
 
-	items = alloca((dev->props.n_items + 18) * sizeof(*items));
+	items = alloca((dev->props.n_items + 19) * sizeof(*items));
 	n_items = 0;
 
 	snprintf(card_index, sizeof(card_index), "%d", card->index);
@@ -292,8 +293,16 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	if ((port_id = device_port_prop(dev, ACP_KEY_HDMI_PORT_ID)))
 		items[n_items++] = SPA_DICT_ITEM_INIT(ACP_KEY_HDMI_PORT_ID, port_id);
 
-	acp_dict_for_each(it, &dev->props)
+	/* a 5.1 encoder on a stereo output isn't stereo */
+	if (encoder != NULL && encoder->channels != dev->format.channels) {
+		profile_desc = spa_i18n_text(acp_i18n, encoder->description);
+		items[n_items++] = SPA_DICT_ITEM_INIT("device.profile.description", profile_desc);
+	}
+	acp_dict_for_each(it, &dev->props) {
+		if (profile_desc != NULL && spa_streq(it->key, "device.profile.description"))
+			continue;
 		items[n_items++] = SPA_DICT_ITEM_INIT(it->key, it->value);
+	}
 
 	info.props = &SPA_DICT_INIT(items, n_items);
 

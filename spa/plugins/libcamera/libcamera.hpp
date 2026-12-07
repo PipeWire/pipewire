@@ -40,7 +40,7 @@ static inline const char *libcamera_library_version()
 
 static inline const char *libcamera_header_version()
 {
-	return
+	return "v"
 		SPA_STRINGIFY(LIBCAMERA_VERSION_MAJOR) "."
 		SPA_STRINGIFY(LIBCAMERA_VERSION_MINOR) "."
 		SPA_STRINGIFY(LIBCAMERA_VERSION_PATCH);

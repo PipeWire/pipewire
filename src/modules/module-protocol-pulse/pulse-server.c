@@ -995,12 +995,29 @@ static void manager_metadata(void *data, struct pw_manager_object *o,
 			else
 				client->default_bluetooth_headset_autoswitch = spa_streq(default_, "true");
 		}
+
+		if (spa_streq(key, METADATA_BLUETOOTH_PROFILE_PREFERENCE)) {
+			char default_pref[16];
+
+			client->have_bluetooth_profile_preference = true;
+
+			free(client->default_bluetooth_profile_preference);
+			if (spa_json_str_object_find(value, strlen(value),
+						"default", default_pref, sizeof(default_pref)) < 0)
+				client->default_bluetooth_profile_preference = NULL;
+			else
+				client->default_bluetooth_profile_preference = strdup(default_pref);
+		}
 	}
 	if (subject == PW_ID_CORE && o == client->metadata_sm_settings) {
 		if (spa_streq(key, METADATA_FEATURES_AUDIO_MONO))
 			client->force_mono_audio = spa_streq(value, "true");
 		if (spa_streq(key, METADATA_BLUETOOTH_HEADSET_AUTOSWITCH))
 			client->bluetooth_headset_autoswitch = spa_streq(value, "true");
+		if (spa_streq(key, METADATA_BLUETOOTH_PROFILE_PREFERENCE)) {
+			free(client->bluetooth_profile_preference);
+			client->bluetooth_profile_preference = value ? strdup(value) : NULL;
+		}
 	}
 }
 
@@ -2474,7 +2491,7 @@ static const char *get_default(struct client *client, bool sink)
 	struct selector sel;
 	struct pw_manager *manager = client->manager;
 	struct pw_manager_object *o;
-	const char *def, *str, *mon;
+	const char *def, *str;
 
 	spa_zero(sel);
 	if (sink) {
@@ -2483,7 +2500,7 @@ static const char *get_default(struct client *client, bool sink)
 		sel.value = client->default_sink;
 		def = DEFAULT_SINK;
 	} else {
-		sel.type = pw_manager_object_is_source_or_monitor;
+		sel.type = pw_manager_object_is_source;
 		sel.key = PW_KEY_NODE_NAME;
 		sel.value = client->default_source;
 		def = DEFAULT_SOURCE;
@@ -2494,17 +2511,6 @@ static const char *get_default(struct client *client, bool sink)
 	if (o == NULL || o->props == NULL)
 		return def;
 	str = pw_properties_get(o->props, PW_KEY_NODE_NAME);
-
-	if (!sink && pw_manager_object_is_monitor(o)) {
-		def = DEFAULT_MONITOR;
-		if (str != NULL &&
-		    (mon = pw_properties_get(o->props, PW_KEY_NODE_NAME".monitor")) == NULL) {
-			pw_properties_setf(o->props,
-					PW_KEY_NODE_NAME".monitor",
-					"%s.monitor", str);
-		}
-		str = pw_properties_get(o->props, PW_KEY_NODE_NAME".monitor");
-	}
 	if (str == NULL)
 		str = def;
 	return str;
@@ -3709,7 +3715,7 @@ static int fill_card_info(struct client *client, struct message *m,
 }
 
 static int fill_sink_info_proplist(struct message *m, const struct spa_dict *sink_props,
-		const struct pw_manager_object *card)
+		const struct device_info *dev_info, const struct pw_manager_object *card)
 {
 	struct pw_device_info *card_info = card ? card->info : NULL;
 	spa_autoptr(pw_properties) props = NULL;
@@ -3718,6 +3724,26 @@ static int fill_sink_info_proplist(struct message *m, const struct spa_dict *sin
 		props = pw_properties_new_dict(sink_props);
 		if (props == NULL)
 			return -ENOMEM;
+
+		pw_properties_add(props, card_info->props);
+		sink_props = &props->dict;
+	}
+
+	if (dev_info->volume_info.flags & VOLUME_CONTROL_MASK) {
+		props = pw_properties_new_dict(sink_props);
+		if (props == NULL)
+			return -ENOMEM;
+
+#define SET_PROP(k, f) pw_properties_set(props, k, dev_info->volume_info.flags & (f) ? "true" : "false")
+
+		SET_PROP("device.volume.read-volume", VOLUME_READ);
+		SET_PROP("device.volume.write-volume-value", VOLUME_WRITE);
+		SET_PROP("device.volume.write-volume-updown", VOLUME_UPDOWN);
+		SET_PROP("device.volume.read-mute", VOLUME_READ_MUTE);
+		SET_PROP("device.volume.write-mute-value", VOLUME_WRITE_MUTE);
+		SET_PROP("device.volume.write-mute-toggle", VOLUME_TOGGLE_MUTE);
+		SET_PROP("device.volume.read-balance", VOLUME_READ_BALANCE);
+		SET_PROP("device.volume.write-balance", VOLUME_WRITE_BALANCE);
 
 		pw_properties_add(props, card_info->props);
 		sink_props = &props->dict;
@@ -3821,7 +3847,7 @@ static int fill_sink_info(struct client *client, struct message *m,
 
 	if (client->version >= 13) {
 		int res;
-		if ((res = fill_sink_info_proplist(m, info->props, card)) < 0)
+		if ((res = fill_sink_info_proplist(m, info->props, &dev_info, card)) < 0)
 			return res;
 		message_put(m,
 			TAG_USEC, 0LL,			/* requested latency */

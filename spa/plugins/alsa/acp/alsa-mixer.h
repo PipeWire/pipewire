@@ -377,6 +377,8 @@ struct pa_alsa_profile {
     bool supported:1;
     bool fallback_input:1;
     bool fallback_output:1;
+    /* ELD LPCM channels are too few, but other SADs have enough */
+    bool lpcm_channels_unconfirmed:1;
 
     char **input_mapping_names;
     char **output_mapping_names;
@@ -431,7 +433,8 @@ void pa_alsa_mapping_free (pa_alsa_mapping *m);
 void pa_alsa_profile_free (pa_alsa_profile *p);
 
 pa_alsa_profile_set* pa_alsa_profile_set_new(const char *fname, const pa_channel_map *bonus);
-void pa_alsa_profile_set_probe(pa_alsa_profile_set *ps, pa_hashmap *mixers, const char *dev_id, const pa_sample_spec *ss, unsigned default_n_fragments, unsigned default_fragment_size_msec);
+void pa_alsa_profile_set_probe(pa_alsa_profile_set *ps, pa_hashmap *mixers, uint32_t card_index, const pa_sample_spec *ss, unsigned default_n_fragments, unsigned default_fragment_size_msec);
+void pa_alsa_profile_set_recheck_hdmi_eld(pa_alsa_profile_set *ps, uint32_t card_index, int device_index, const struct pa_hdmi_eld *eld);
 void pa_alsa_profile_set_free(pa_alsa_profile_set *s);
 void pa_alsa_profile_set_dump(pa_alsa_profile_set *s);
 void pa_alsa_profile_set_drop_unsupported(pa_alsa_profile_set *s);

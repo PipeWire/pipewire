@@ -25,6 +25,7 @@ extern "C" {
 #define SPA_NAME_SUPPORT_LOOP		"support.loop"			/**< A Loop/LoopControl/LoopUtils
 									  *  interface */
 #define SPA_NAME_SUPPORT_SYSTEM		"support.system"		/**< A System interface */
+#define SPA_NAME_SUPPORT_VARLINK	"support.varlink"		/**< A Varlink interface */
 
 #define SPA_NAME_SUPPORT_NODE_DRIVER	"support.node.driver"		/**< A dummy driver node */
 

@@ -5,18 +5,23 @@
 #include "acp.h"
 #include "alsa-mixer.h"
 #include "alsa-ucm.h"
+#include "ext-volume.h"
 
 #include <spa/utils/string.h>
 #include <spa/utils/json.h>
+#include <spa/utils/json-builder.h>
 #include <spa/utils/cleanup.h>
 #include <spa/param/audio/iec958-types.h>
 #include <spa/param/audio/raw.h>
+#include <spa/param/audio/volume.h>
+#include <spa/support/varlink.h>
 
 int _acp_log_level = 1;
 acp_log_func _acp_log_func;
 void *_acp_log_data;
 
 struct spa_i18n *acp_i18n;
+struct spa_varlink *acp_varlink;
 
 #define DEFAULT_CHANNELS	255u
 #define DEFAULT_RATE		48000u
@@ -548,6 +553,11 @@ static void add_profiles(pa_card *impl)
 		cp->description = ap->description;
 		cp->priority = ap->priority ? ap->priority : 1;
 
+		if (!ap->supported) {
+			cp->available = ACP_AVAILABLE_NO;
+			cp->flags |= ACP_PROFILE_HIDDEN;
+		}
+
 		pa_dynarray_init(&ap->out.devices, NULL);
 
 		if (ap->output_mappings) {
@@ -742,17 +752,133 @@ struct temp_port_avail {
 	pa_available_t avail;
 };
 
+static void update_profile_availabilities(pa_card *impl)
+{
+	pa_alsa_profile *profile;
+	void *state;
+	bool any_input_port_available;
+	enum acp_available active_available = ACP_AVAILABLE_UNKNOWN;
+	const char *hidden_profiles;
+
+	/* Unhide profiles that became supported after re-probing, but not profiles
+	 * hidden by the user via api.acp.hidden-profiles */
+	hidden_profiles = pa_proplist_gets(impl->proplist, "api.acp.hidden-profiles");
+	PA_HASHMAP_FOREACH(profile, impl->profiles, state) {
+		if (profile->supported &&
+				(profile->profile.flags & ACP_PROFILE_HIDDEN) &&
+				!contains_string(hidden_profiles, profile->profile.name))
+			profile->profile.flags &= ~ACP_PROFILE_HIDDEN;
+	}
+
+	/* Update profile availabilities. Ideally we would mark all profiles
+	 * unavailable that contain unavailable devices. We can't currently do that
+	 * in all cases, because if there are multiple sinks in a profile, and the
+	 * profile contains a mix of available and unavailable ports, we don't know
+	 * how the ports are distributed between the different sinks. It's possible
+	 * that some sinks contain only unavailable ports, in which case we should
+	 * mark the profile as unavailable, but it's also possible that all sinks
+	 * contain at least one available port, in which case we should mark the
+	 * profile as available. Until the data structures are improved so that we
+	 * can distinguish between these two cases, we mark the problematic cases
+	 * as available (well, "unknown" to be precise, but there's little
+	 * practical difference).
+	 *
+	 * When all output ports are unavailable, we know that all sinks are
+	 * unavailable, and therefore the profile is marked unavailable as well.
+	 * The same applies to input ports as well, of course.
+	 *
+	 * If there are no output ports at all, but the profile contains at least
+	 * one sink, then the output is considered to be available. */
+	if (impl->card.active_profile_index != ACP_INVALID_INDEX)
+		active_available = impl->card.profiles[impl->card.active_profile_index]->available;
+
+	/* First round - detect, if we have any input port available. */
+	any_input_port_available = false;
+	PA_HASHMAP_FOREACH(profile, impl->profiles, state) {
+		pa_device_port *port;
+		void *state2;
+
+		if (profile->profile.flags & ACP_PROFILE_OFF)
+			continue;
+
+		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
+			if (!pa_hashmap_get(port->profiles, profile->profile.name))
+				continue;
+
+			if (port->port.direction == ACP_DIRECTION_CAPTURE &&
+			    port->port.available != ACP_AVAILABLE_NO) {
+				any_input_port_available = true;
+				goto input_port_found;
+			}
+		}
+	}
+input_port_found:
+
+	/* Second round */
+	PA_HASHMAP_FOREACH(profile, impl->profiles, state) {
+		pa_device_port *port;
+		void *state2;
+		bool has_input_port = false;
+		bool has_output_port = false;
+		bool found_available_input_port = false;
+		bool found_available_output_port = false;
+		enum acp_available available = ACP_AVAILABLE_UNKNOWN;
+
+		if (profile->profile.flags & ACP_PROFILE_OFF)
+			continue;
+
+		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
+			if (!pa_hashmap_get(port->profiles, profile->profile.name))
+				continue;
+
+			if (port->port.direction == ACP_DIRECTION_CAPTURE) {
+				has_input_port = true;
+				if (port->port.available != ACP_AVAILABLE_NO)
+					found_available_input_port = true;
+			} else {
+				has_output_port = true;
+				if (port->port.available != ACP_AVAILABLE_NO)
+					found_available_output_port = true;
+			}
+		}
+
+		if ((has_input_port && !found_available_input_port) ||
+		    (has_output_port && !found_available_output_port))
+			available = ACP_AVAILABLE_NO;
+
+		if (has_input_port && !has_output_port && found_available_input_port)
+			available = ACP_AVAILABLE_YES;
+		if (has_output_port && (!has_input_port || !any_input_port_available) && found_available_output_port)
+			available = ACP_AVAILABLE_YES;
+		if (has_output_port && has_input_port && found_available_output_port && found_available_input_port)
+			available = ACP_AVAILABLE_YES;
+
+		/* If hardware re-probe found this profile unsupported, force unavailable */
+		if (!(profile->profile.flags & ACP_PROFILE_PRO) && !profile->supported)
+			available = ACP_AVAILABLE_NO;
+		/* Mark as unknown if the LPCM channels are unconfirmed */
+		else if (profile->lpcm_channels_unconfirmed && available == ACP_AVAILABLE_YES)
+			available = ACP_AVAILABLE_UNKNOWN;
+
+		if (profile->profile.index == impl->card.active_profile_index)
+			active_available = available;
+		else
+			profile_set_available(impl, profile->profile.index, available, false);
+	}
+
+	if (impl->card.active_profile_index != ACP_INVALID_INDEX)
+		profile_set_available(impl, impl->card.active_profile_index, active_available, true);
+}
+
 static int report_jack_state(snd_mixer_elem_t *melem, unsigned int mask)
 {
 	pa_card *impl = snd_mixer_elem_get_callback_private(melem);
 	snd_hctl_elem_t **_elem = snd_mixer_elem_get_private(melem), *elem;
 	snd_ctl_elem_value_t *elem_value;
-	bool plugged_in, any_input_port_available;
+	bool plugged_in;
 	void *state;
 	pa_alsa_jack *jack;
 	struct temp_port_avail *tp, *tports;
-	pa_alsa_profile *profile;
-	enum acp_available active_available = ACP_AVAILABLE_UNKNOWN;
 	size_t size;
 
 	pa_assert(_elem);
@@ -838,102 +964,7 @@ static int report_jack_state(snd_mixer_elem_t *melem, unsigned int mask)
 #endif
 	}
 
-	/* Update profile availabilities. Ideally we would mark all profiles
-	 * unavailable that contain unavailable devices. We can't currently do that
-	 * in all cases, because if there are multiple sinks in a profile, and the
-	 * profile contains a mix of available and unavailable ports, we don't know
-	 * how the ports are distributed between the different sinks. It's possible
-	 * that some sinks contain only unavailable ports, in which case we should
-	 * mark the profile as unavailable, but it's also possible that all sinks
-	 * contain at least one available port, in which case we should mark the
-	 * profile as available. Until the data structures are improved so that we
-	 * can distinguish between these two cases, we mark the problematic cases
-	 * as available (well, "unknown" to be precise, but there's little
-	 * practical difference).
-	 *
-	 * When all output ports are unavailable, we know that all sinks are
-	 * unavailable, and therefore the profile is marked unavailable as well.
-	 * The same applies to input ports as well, of course.
-	 *
-	 * If there are no output ports at all, but the profile contains at least
-	 * one sink, then the output is considered to be available. */
-	if (impl->card.active_profile_index != ACP_INVALID_INDEX)
-		active_available = impl->card.profiles[impl->card.active_profile_index]->available;
-
-	/* First round - detect, if we have any input port available.
-	   If the hardware can report the state for all I/O jacks, only speakers
-	   may be plugged in. */
-	any_input_port_available = false;
-	PA_HASHMAP_FOREACH(profile, impl->profiles, state) {
-		pa_device_port *port;
-		void *state2;
-
-		if (profile->profile.flags & ACP_PROFILE_OFF)
-			continue;
-
-		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
-			if (!pa_hashmap_get(port->profiles, profile->profile.name))
-				continue;
-
-			if (port->port.direction == ACP_DIRECTION_CAPTURE &&
-			    port->port.available != ACP_AVAILABLE_NO) {
-				any_input_port_available = true;
-				goto input_port_found;
-			}
-		}
-	}
-input_port_found:
-
-	/* Second round */
-	PA_HASHMAP_FOREACH(profile, impl->profiles, state) {
-		pa_device_port *port;
-		void *state2;
-		bool has_input_port = false;
-		bool has_output_port = false;
-		bool found_available_input_port = false;
-		bool found_available_output_port = false;
-		enum acp_available available = ACP_AVAILABLE_UNKNOWN;
-
-		if (profile->profile.flags & ACP_PROFILE_OFF)
-			continue;
-
-		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
-			if (!pa_hashmap_get(port->profiles, profile->profile.name))
-				continue;
-
-			if (port->port.direction == ACP_DIRECTION_CAPTURE) {
-				has_input_port = true;
-				if (port->port.available != ACP_AVAILABLE_NO)
-					found_available_input_port = true;
-			} else {
-				has_output_port = true;
-				if (port->port.available != ACP_AVAILABLE_NO)
-					found_available_output_port = true;
-			}
-		}
-
-		if ((has_input_port && !found_available_input_port) ||
-		    (has_output_port && !found_available_output_port))
-			available = ACP_AVAILABLE_NO;
-
-		if (has_input_port && !has_output_port && found_available_input_port)
-			available = ACP_AVAILABLE_YES;
-		if (has_output_port && (!has_input_port || !any_input_port_available) && found_available_output_port)
-			available = ACP_AVAILABLE_YES;
-		if (has_output_port && has_input_port && found_available_output_port && found_available_input_port)
-			available = ACP_AVAILABLE_YES;
-
-		/* We want to update the active profile's status last, so logic that
-		 * may change the active profile based on profile availability status
-		 * has an updated view of all profiles' availabilities. */
-		if (profile->profile.index == impl->card.active_profile_index)
-			active_available = available;
-		else
-			profile_set_available(impl, profile->profile.index, available, false);
-	}
-
-	if (impl->card.active_profile_index != ACP_INVALID_INDEX)
-		profile_set_available(impl, impl->card.active_profile_index, active_available, true);
+	update_profile_availabilities(impl);
 
 	return 0;
 }
@@ -1194,6 +1225,12 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 
 	if (changed && mask != 0 && impl->events && impl->events->props_changed)
 		impl->events->props_changed(impl->user_data);
+
+	if (changed) {
+		pa_alsa_profile_set_recheck_hdmi_eld(impl->profile_set, impl->card.index, device, &eld);
+		update_profile_availabilities(impl);
+	}
+
 	return 0;
 }
 
@@ -1243,6 +1280,30 @@ static void init_eld_ctls(pa_card *impl)
 		else
 			pa_log_debug("No ELD device found for port %s (%d).", port->port.name, device);
 	}
+}
+
+static void init_ext_volume(pa_card *impl)
+{
+	struct acp_card *card = &impl->card;
+	int res;
+
+	if (!impl->ext_volume_path)
+		return;
+
+	if (!acp_varlink) {
+		pa_log_error("External volume control requires support.varlink = true");
+		return;
+	}
+
+	res = spa_acp_ext_volume_init(&card->ext_volume, acp_varlink, impl->ext_volume_path, impl->name, NULL);
+	if (res < 0) {
+		goto error;
+	}
+
+	/* FIXME: Set up monitor callback */
+
+error:
+	return;
 }
 
 uint32_t acp_card_find_best_profile_index(struct acp_card *card, const char *name)
@@ -1356,21 +1417,47 @@ static int read_volume(pa_alsa_device *dev)
 			return 0;
 	}
 
-	if (!dev->mixer_handle)
+	if (impl->card.ext_volume.client &&
+			(impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_READ_VOLUME)) {
+		/* Externally managed volume */
+		pa_cvolume ext_vol;
+
+		if ((res = spa_acp_ext_volume_read_volume(&impl->card.ext_volume, impl->name,
+						dev->active_port->name, &ext_vol)) < 0) {
+			pa_log_error("Could not read volume: %s", snd_strerror(res));
+			return 0;
+		}
+
+		/* FIXME: scale to the range from capabilities */
+		if (ext_vol.channels == 1) {
+			r.channels = dev->device.format.channels;
+			for (unsigned int i = 0; i < r.channels; i++)
+				r.values[i] = ext_vol.values[0];
+		} else if (ext_vol.channels == dev->device.format.channels) {
+			r = ext_vol;
+		} else {
+			pa_log_error("Mismatch channel count: device %u != volume %u",
+					dev->device.format.channels, ext_vol.channels);
+			return 0;
+		}
+	} else if (dev->mixer_handle) {
+		/* ALSA mixer for volume */
+		if (dev->mixer_path->has_volume_mute && dev->muted) {
+			/* Shift up by the base volume */
+			pa_sw_cvolume_divide_scalar(&r, &dev->hardware_volume, dev->base_volume);
+			pa_log_debug("Reading cached volume only.");
+		} else {
+			if ((res = pa_alsa_path_get_volume(dev->mixer_path, dev->mixer_handle,
+							   &dev->mapping->channel_map, &r)) < 0)
+				return res;
+		}
+
+		/* Shift down by the base volume, so that 0dB becomes maximum volume */
+		pa_sw_cvolume_multiply_scalar(&r, &r, dev->base_volume);
+
+	} else
 		return 0;
 
-	if (dev->mixer_path->has_volume_mute && dev->muted) {
-		/* Shift up by the base volume */
-		pa_sw_cvolume_divide_scalar(&r, &dev->hardware_volume, dev->base_volume);
-		pa_log_debug("Reading cached volume only.");
-	} else {
-		if ((res = pa_alsa_path_get_volume(dev->mixer_path, dev->mixer_handle,
-						   &dev->mapping->channel_map, &r)) < 0)
-			return res;
-	}
-
-	/* Shift down by the base volume, so that 0dB becomes maximum volume */
-	pa_sw_cvolume_multiply_scalar(&r, &r, dev->base_volume);
 
 	if (pa_cvolume_equal(&dev->hardware_volume, &r))
 		return 0;
@@ -1393,11 +1480,9 @@ static int read_volume(pa_alsa_device *dev)
 
 static void set_volume(pa_alsa_device *dev, const pa_cvolume *v)
 {
+	pa_card *impl = dev->card;
 	pa_cvolume r;
 	bool write_to_hw;
-
-	if (v != &dev->real_volume)
-		dev->real_volume = *v;
 
 	if (dev->ucm_context) {
 		if (!dev->active_port)
@@ -1407,52 +1492,99 @@ static void set_volume(pa_alsa_device *dev, const pa_cvolume *v)
 			return;
 	}
 
-	if (!dev->mixer_handle)
-		return;
+	if (impl->card.ext_volume.client) {
+		if (impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_WRITE_VOLUME_VALUE) {
+			/* External volume control by value */
+			if (spa_acp_ext_volume_write_volume_absolute(&impl->card.ext_volume,
+						impl->name, dev->active_port->name,
+						&dev->real_volume) < 0) {
+				pa_log_error("Could not write volume");
+				return;
+			}
 
-	/* Shift up by the base volume */
-	pa_sw_cvolume_divide_scalar(&r, &dev->real_volume, dev->base_volume);
+			/* Update volume if we were successful */
+			if (v != &dev->real_volume)
+				dev->real_volume = *v;
+		} else if ((impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_READ_VOLUME) &&
+				(impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_WRITE_VOLUME_UPDOWN)) {
+			/* External volume control by increment/decrement only */
+			pa_volume_t cur, new;
+			float step;
+			int i;
 
-	write_to_hw = !(dev->mixer_path->has_volume_mute && dev->muted);
+			cur = pa_cvolume_max(&dev->real_volume);
+			new = pa_cvolume_max(v);
 
-	if (pa_alsa_path_set_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map,
-		&r, false, write_to_hw) < 0)
-		return;
+			if (cur < new)
+				step = 1;
+			else if (cur > new)
+				step = -1;
+			else
+				return;
 
-	/* Shift down by the base volume, so that 0dB becomes maximum volume */
-	pa_sw_cvolume_multiply_scalar(&r, &r, dev->base_volume);
+			if (spa_acp_ext_volume_write_volume_relative(&impl->card.ext_volume,
+						impl->name, dev->active_port->name, step) < 0) {
+				pa_log_error("Could not write volume");
+				return;
+			}
 
-	dev->hardware_volume = r;
+			/* Update volume if we were successful */
+			dev->real_volume.channels = v->channels;
+			for (i = 0; i < (int)v->channels; i++)
+				dev->real_volume.values[i] = v->values[i] + (int)step;
+		} else {
+			pa_log_debug("Ignoring volume setting, ext volume control does not support it");
+		}
+	} else if (dev->mixer_handle) {
+		/* ALSA mixer control for volume */
 
-	if (dev->mixer_path->has_dB) {
-		pa_cvolume new_soft_volume;
-		bool accurate_enough;
+		if (v != &dev->real_volume)
+			dev->real_volume = *v;
 
-		/* Match exactly what the user requested by software */
-		pa_sw_cvolume_divide(&new_soft_volume, &dev->real_volume, &dev->hardware_volume);
+		/* Shift up by the base volume */
+		pa_sw_cvolume_divide_scalar(&r, &dev->real_volume, dev->base_volume);
 
-		/* If the adjustment to do in software is only minimal we
-		 * can skip it. That saves us CPU at the expense of a bit of
-		 * accuracy */
-		accurate_enough =
-			(pa_cvolume_min(&new_soft_volume) >= (PA_VOLUME_NORM - VOLUME_ACCURACY)) &&
-			(pa_cvolume_max(&new_soft_volume) <= (PA_VOLUME_NORM + VOLUME_ACCURACY));
+		write_to_hw = !(dev->mixer_path->has_volume_mute && dev->muted);
 
-		pa_log_debug("Requested volume: %d", pa_cvolume_max(&dev->real_volume));
-		pa_log_debug("Got hardware volume: %d", pa_cvolume_max(&dev->hardware_volume));
-		pa_log_debug("Calculated software volume: %d (accurate-enough=%s)",
-				pa_cvolume_max(&new_soft_volume),
-				pa_yes_no(accurate_enough));
+		if (pa_alsa_path_set_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map,
+			&r, false, write_to_hw) < 0)
+			return;
 
-		if (accurate_enough)
-			pa_cvolume_reset(&new_soft_volume, new_soft_volume.channels);
+		/* Shift down by the base volume, so that 0dB becomes maximum volume */
+		pa_sw_cvolume_multiply_scalar(&r, &r, dev->base_volume);
 
-		dev->soft_volume = new_soft_volume;
-	} else {
-		pa_log_debug("Wrote hardware volume: %d", pa_cvolume_max(&r));
-		/* We can't match exactly what the user requested, hence let's
-		 * at least tell the user about it */
-		dev->real_volume = r;
+		dev->hardware_volume = r;
+
+		if (dev->mixer_path->has_dB) {
+			pa_cvolume new_soft_volume;
+			bool accurate_enough;
+
+			/* Match exactly what the user requested by software */
+			pa_sw_cvolume_divide(&new_soft_volume, &dev->real_volume, &dev->hardware_volume);
+
+			/* If the adjustment to do in software is only minimal we
+			 * can skip it. That saves us CPU at the expense of a bit of
+			 * accuracy */
+			accurate_enough =
+				(pa_cvolume_min(&new_soft_volume) >= (PA_VOLUME_NORM - VOLUME_ACCURACY)) &&
+				(pa_cvolume_max(&new_soft_volume) <= (PA_VOLUME_NORM + VOLUME_ACCURACY));
+
+			pa_log_debug("Requested volume: %d", pa_cvolume_max(&dev->real_volume));
+			pa_log_debug("Got hardware volume: %d", pa_cvolume_max(&dev->hardware_volume));
+			pa_log_debug("Calculated software volume: %d (accurate-enough=%s)",
+					pa_cvolume_max(&new_soft_volume),
+					pa_yes_no(accurate_enough));
+
+			if (accurate_enough)
+				pa_cvolume_reset(&new_soft_volume, new_soft_volume.channels);
+
+			dev->soft_volume = new_soft_volume;
+		} else {
+			pa_log_debug("Wrote hardware volume: %d", pa_cvolume_max(&r));
+			/* We can't match exactly what the user requested, hence let's
+			 * at least tell the user about it */
+			dev->real_volume = r;
+		}
 	}
 }
 
@@ -1470,21 +1602,30 @@ static int read_mute(pa_alsa_device *dev)
 			return 0;
 	}
 
-	if (!dev->mixer_handle)
+	if (impl->card.ext_volume.client &&
+			(impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_READ_MUTE)) {
+		/* Externally managed mute state */
+		if (spa_acp_ext_volume_read_mute(&impl->card.ext_volume, impl->name,
+					dev->active_port->name, &mute) < 0) {
+			pa_log_error("Could not read mute state");
+			return 0;
+		}
+	} else if (dev->mixer_handle) {
+		/* ALSA mixer for mute state */
+		if (dev->mixer_path->has_volume_mute) {
+			pa_cvolume mute_vol;
+			pa_cvolume r;
+
+			pa_cvolume_mute(&mute_vol, dev->mapping->channel_map.channels);
+			if ((res = pa_alsa_path_get_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map, &r)) < 0)
+				return res;
+			mute = pa_cvolume_equal(&mute_vol, &r);
+		} else {
+			if ((res = pa_alsa_path_get_mute(dev->mixer_path, dev->mixer_handle, &mute)) < 0)
+				return res;
+		}
+	} else
 		return 0;
-
-	if (dev->mixer_path->has_volume_mute) {
-		pa_cvolume mute_vol;
-		pa_cvolume r;
-
-		pa_cvolume_mute(&mute_vol, dev->mapping->channel_map.channels);
-		if ((res = pa_alsa_path_get_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map, &r)) < 0)
-			return res;
-		mute = pa_cvolume_equal(&mute_vol, &r);
-	} else {
-		if ((res = pa_alsa_path_get_mute(dev->mixer_path, dev->mixer_handle, &mute)) < 0)
-			return res;
-	}
 
 	if (mute == dev->muted)
 		return 0;
@@ -1500,7 +1641,7 @@ static int read_mute(pa_alsa_device *dev)
 
 static void set_mute(pa_alsa_device *dev, bool mute)
 {
-	dev->muted = mute;
+	pa_card *impl = dev->card;
 
 	if (dev->ucm_context) {
 		if (!dev->active_port)
@@ -1510,27 +1651,52 @@ static void set_mute(pa_alsa_device *dev, bool mute)
 			return;
 	}
 
-	if (!dev->mixer_handle)
-		return;
+	if (impl->card.ext_volume.client) {
+		if ((impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_WRITE_MUTE_VALUE)) {
+			/* Externally managed mute state by value*/
+			if (spa_acp_ext_volume_write_mute_value(&impl->card.ext_volume, impl->name,
+						dev->active_port->name, mute) < 0) {
+				pa_log_error("Could not write mute state");
+				return;
+			}
 
-	if (dev->mixer_path->has_volume_mute) {
-		pa_cvolume r;
+			dev->muted = mute;
+		} else if ((impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_READ_MUTE) &&
+				(impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_WRITE_MUTE_TOGGLE)) {
+			/* Externally managed mute state toggle */
+			if (spa_acp_ext_volume_write_mute_toggle(&impl->card.ext_volume, impl->name,
+						dev->active_port->name) < 0) {
+				pa_log_error("Could not write mute toggle");
+				return;
+			}
 
-		if (mute) {
-			pa_cvolume_mute(&r, dev->mapping->channel_map.channels);
-			pa_alsa_path_set_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map,
-				&r, false, true);
+			dev->muted = mute;
 		} else {
-			/* Shift up by the base volume */
-			pa_sw_cvolume_divide_scalar(&r, &dev->real_volume, dev->base_volume);
-			pa_log_debug("Restoring volume: %d", pa_cvolume_max(&dev->real_volume));
-			if (pa_alsa_path_set_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map,
-				&r, false, true) < 0)
-				pa_log_error("Unable to restore volume %d during unmute",
-					     pa_cvolume_max(&dev->real_volume));
+			pa_log_debug("Ignoring mute setting, ext volume control does not support it");
 		}
-	} else {
-		pa_alsa_path_set_mute(dev->mixer_path, dev->mixer_handle, mute);
+	} else if (dev->mixer_handle) {
+		/* ALSA mixer for mute state */
+		dev->muted = mute;
+
+		if (dev->mixer_path->has_volume_mute) {
+			pa_cvolume r;
+
+			if (mute) {
+				pa_cvolume_mute(&r, dev->mapping->channel_map.channels);
+				pa_alsa_path_set_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map,
+					&r, false, true);
+			} else {
+				/* Shift up by the base volume */
+				pa_sw_cvolume_divide_scalar(&r, &dev->real_volume, dev->base_volume);
+				pa_log_debug("Restoring volume: %d", pa_cvolume_max(&dev->real_volume));
+				if (pa_alsa_path_set_volume(dev->mixer_path, dev->mixer_handle, &dev->mapping->channel_map,
+					&r, false, true) < 0)
+					pa_log_error("Unable to restore volume %d during unmute",
+						     pa_cvolume_max(&dev->real_volume));
+			}
+		} else {
+			pa_alsa_path_set_mute(dev->mixer_path, dev->mixer_handle, mute);
+		}
 	}
 }
 
@@ -1538,7 +1704,15 @@ static void mixer_volume_init(pa_card *impl, pa_alsa_device *dev)
 {
 	pa_assert(dev);
 
-	if (impl->soft_mixer || !dev->mixer_path || !dev->mixer_path->has_volume) {
+	if (impl->ext_volume_path) {
+		dev->device.flags |= ACP_DEVICE_HW_VOLUME;
+		if (impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_READ_VOLUME)
+			dev->read_volume = read_volume;
+		if (impl->card.ext_volume.flags &
+				(SPA_AUDIO_VOLUME_CONTROL_WRITE_VOLUME_VALUE |
+				 SPA_AUDIO_VOLUME_CONTROL_WRITE_VOLUME_UPDOWN))
+			dev->set_volume = set_volume;
+	} else if (impl->soft_mixer || !dev->mixer_path || !dev->mixer_path->has_volume) {
 		dev->read_volume = NULL;
 		dev->set_volume = NULL;
 		pa_log_info("Driver does not support hardware volume control, "
@@ -1586,7 +1760,15 @@ static void mixer_volume_init(pa_card *impl, pa_alsa_device *dev)
 	dev->device.base_volume = (float)pa_sw_volume_to_linear(dev->base_volume);
 	dev->device.volume_step = 1.0f / dev->n_volume_steps;
 
-	if (impl->soft_mixer || !dev->mixer_path ||
+	if (impl->ext_volume_path) {
+		dev->device.flags |= ACP_DEVICE_HW_MUTE;
+		if (impl->card.ext_volume.flags & SPA_AUDIO_VOLUME_CONTROL_READ_MUTE)
+			dev->read_mute = read_mute;
+		if (impl->card.ext_volume.flags &
+				(SPA_AUDIO_VOLUME_CONTROL_WRITE_MUTE_VALUE |
+				 SPA_AUDIO_VOLUME_CONTROL_WRITE_MUTE_TOGGLE))
+			dev->set_mute = set_mute;
+	} else if (impl->soft_mixer || !dev->mixer_path ||
 	    (!dev->mixer_path->has_mute && !dev->mixer_path->has_volume_mute)) {
 		dev->read_mute = NULL;
 		dev->set_mute = NULL;
@@ -1596,7 +1778,7 @@ static void mixer_volume_init(pa_card *impl, pa_alsa_device *dev)
 		dev->read_mute = read_mute;
 		dev->set_mute = set_mute;
 		pa_log_info("Using hardware %smute control.",
-			    dev->mixer_path->has_volume_mute ? "volume-" : "");
+			    dev->mixer_path->has_volume_mute ? "volume-" : NULL);
 		dev->device.flags |= ACP_DEVICE_HW_MUTE;
 	}
 }
@@ -1655,6 +1837,12 @@ static int setup_mixer(pa_card *impl, pa_alsa_device *dev, bool ignore_dB)
 			return 0;
 	}
 
+	if (impl->ext_volume_path) {
+		/* We've been told to use an external service to manage volume */
+		init_ext_volume(impl);
+		dev->device.ext_volume_flags = impl->card.ext_volume.flags;
+	}
+
 	mixer_volume_init(impl, dev);
 
 	/* Will we need to register callbacks? */
@@ -1677,6 +1865,7 @@ static int setup_mixer(pa_card *impl, pa_alsa_device *dev, bool ignore_dB)
 		else
 			pa_alsa_path_set_callback(dev->mixer_path, dev->mixer_handle, mixer_callback, dev);
 	}
+
 	return 0;
 }
 
@@ -1972,6 +2161,8 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 			impl->disable_pro_audio = spa_atob(s);
 		if ((s = acp_dict_lookup(props, "api.acp.use-eld-channels")) != NULL)
 			impl->use_eld_channels = spa_atob(s);
+		if ((s = acp_dict_lookup(props, "api.alsa.external-volume-control")) != NULL)
+			impl->ext_volume_path = strdup(s);
 	}
 
 #if SND_LIB_VERSION < 0x10207
@@ -2021,7 +2212,7 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 	impl->profile_set->ignore_dB = impl->ignore_dB;
 
 	pa_alsa_profile_set_probe(impl->profile_set, impl->ucm.mixers,
-			device_id,
+			index,
 			&impl->ucm.default_sample_spec,
 			impl->ucm.default_n_fragments,
 			impl->ucm.default_fragment_size_msec);
@@ -2057,6 +2248,7 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 	return &impl->card;
 error:
 	pa_alsa_refcnt_dec();
+	free(impl->ext_volume_path);
 	free(impl);
 	errno = -res;
 	return NULL;
@@ -2089,6 +2281,10 @@ void acp_card_destroy(struct acp_card *card)
 	pa_alsa_ucm_free(&impl->ucm);
 	pa_proplist_free(impl->proplist);
 	pa_alsa_refcnt_dec();
+	if (impl->ext_volume_path) {
+		spa_acp_ext_volume_destroy(&impl->card.ext_volume);
+		free(impl->ext_volume_path);
+	}
 	free(impl);
 }
 
@@ -2164,6 +2360,7 @@ int acp_card_handle_events(struct acp_card *card)
 			return n;
 		count += n;
 	}
+
 	return count;
 }
 
@@ -2322,6 +2519,24 @@ int acp_device_set_volume(struct acp_device *dev, const float *volume, uint32_t 
 	return 0;
 }
 
+int acp_device_set_volume_updown(struct acp_device *dev, bool up)
+{
+	pa_alsa_device *d = (pa_alsa_device*)dev;
+	pa_card *impl = d->card;
+
+	if (!impl->card.ext_volume.client)
+		return -EINVAL;
+
+	if (!d->active_port)
+		return -EINVAL;
+
+	pa_log_info("Volume %s", up ? "up" : "down");
+
+	/* TODO: use step size from capabilities */
+	return spa_acp_ext_volume_write_volume_relative(&impl->card.ext_volume, impl->name,
+			d->active_port->name, up ? 1.0 : -1.0);
+}
+
 static int get_volume(pa_cvolume *v, float *volume, uint32_t n_volume)
 {
 	uint32_t i;
@@ -2357,6 +2572,7 @@ int acp_device_set_mute(struct acp_device *dev, bool mute)
 
 	if (d->set_mute) {
 		d->set_mute(d, mute);
+		mute = d->muted;
 	} else  {
 		d->muted = mute;
 	}
@@ -2372,6 +2588,23 @@ int acp_device_get_mute(struct acp_device *dev, bool *mute)
 	pa_alsa_device *d = (pa_alsa_device*)dev;
 	*mute = d->muted;
 	return 0;
+}
+
+int acp_device_toggle_mute(struct acp_device *dev)
+{
+	pa_alsa_device *d = (pa_alsa_device*)dev;
+	pa_card *impl = d->card;
+
+	if (!impl->card.ext_volume.client)
+		return -EINVAL;
+
+	if (!d->active_port)
+		return -EINVAL;
+
+	pa_log_info("Toggle mute");
+
+	return spa_acp_ext_volume_write_mute_toggle(&impl->card.ext_volume, impl->name,
+			d->active_port->name);
 }
 
 void acp_set_log_func(acp_log_func func, void *data)

@@ -25,6 +25,17 @@ spa_support_lib = shared_library('spa-support',
   install_dir : spa_plugindir / 'support')
 spa_support_dep = declare_dependency(link_with: spa_support_lib)
 
+spa_varlink_sources = [
+  'varlink.c'
+]
+
+spa_varlink_lib = shared_library('spa-varlink',
+  spa_varlink_sources,
+  dependencies : [ spa_dep ],
+  install : true,
+  install_dir : spa_plugindir / 'support')
+spa_varlink_dep = declare_dependency(link_with: spa_varlink_lib)
+
 if get_option('evl').allowed()
   evl_inc = include_directories('/usr/include')
   evl_lib = cc.find_library('evl',

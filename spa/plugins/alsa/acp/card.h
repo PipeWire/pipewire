@@ -68,6 +68,8 @@ struct pa_card {
 
 	const struct acp_card_events *events;
 	void *user_data;
+
+	char *ext_volume_path;
 };
 
 bool pa_alsa_device_init_description(pa_proplist *p, pa_card *card);

@@ -11,6 +11,11 @@
 #include <poll.h>
 #include <string.h>
 
+#include <spa/param/audio/volume.h>
+#include <spa/support/varlink.h>
+
+#include "ext-volume.h"
+
 #ifdef __cplusplus
 extern "C" {
 #else
@@ -239,6 +244,8 @@ struct acp_device {
 	int64_t latency_ns;
 	uint32_t codecs[32];
 	uint32_t n_codecs;
+
+	uint32_t ext_volume_flags;
 };
 
 struct acp_card_profile {
@@ -277,6 +284,8 @@ struct acp_card {
 	struct acp_port **ports;
 	uint32_t preferred_input_port_index;
 	uint32_t preferred_output_port_index;
+
+	struct spa_acp_ext_volume ext_volume;
 };
 
 struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props);
@@ -299,9 +308,11 @@ uint32_t acp_device_find_best_port_index(struct acp_device *dev, const char *nam
 int acp_device_set_port(struct acp_device *dev, uint32_t port_index, uint32_t flags);
 
 int acp_device_set_volume(struct acp_device *dev, const float *volume, uint32_t n_volume);
+int acp_device_set_volume_updown(struct acp_device *dev, bool up);
 int acp_device_get_soft_volume(struct acp_device *dev, float *volume, uint32_t n_volume);
 int acp_device_get_volume(struct acp_device *dev, float *volume, uint32_t n_volume);
 int acp_device_set_mute(struct acp_device *dev, bool mute);
+int acp_device_toggle_mute(struct acp_device *dev);
 int acp_device_get_mute(struct acp_device *dev, bool *mute);
 
 typedef void (*acp_log_func) (void *data,

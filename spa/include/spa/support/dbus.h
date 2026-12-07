@@ -122,10 +122,9 @@ struct spa_dbus_methods {
 	 *
 	 * \param dbus the dbus manager
 	 * \param type the bus type to wrap
-	 * \param error location for the DBusError
 	 * \return a new dbus connection wrapper or NULL on error
 	 */
-	struct spa_dbus_connection * (*get_connection) (void *object,
+	struct spa_dbus_connection * (*get_connection) (void *dbus,
 							enum spa_dbus_type type);
 };
 

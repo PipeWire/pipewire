@@ -4466,7 +4466,7 @@ static void profile_set_set_availability_groups(pa_alsa_profile_set *ps) {
 
 static void mapping_paths_probe(pa_alsa_mapping *m, pa_alsa_profile *profile,
                                 pa_alsa_direction_t direction, pa_hashmap *used_paths,
-                                pa_hashmap *mixers) {
+                                pa_hashmap *mixers, uint32_t card_index) {
 
     pa_alsa_path *p;
     void *state;
@@ -4491,7 +4491,7 @@ static void mapping_paths_probe(pa_alsa_mapping *m, pa_alsa_profile *profile,
 
     pa_assert(pcm_handle);
 
-    mixer_handle = pa_alsa_open_mixer_for_pcm(mixers, pcm_handle, true);
+    mixer_handle = pa_alsa_open_mixer_for_pcm(mixers, pcm_handle, true, card_index);
     if (!mixer_handle) {
         /* Cannot open mixer, remove all entries */
         pa_hashmap_remove_all(ps->paths);
@@ -4499,7 +4499,7 @@ static void mapping_paths_probe(pa_alsa_mapping *m, pa_alsa_profile *profile,
     }
 
     PA_HASHMAP_FOREACH(p, ps->paths, state) {
-        if (p->autodetect_eld_device)
+        if (p->autodetect_eld_device && m->hw_device_index >= 0)
             p->eld_device = m->hw_device_index;
 
         if (pa_alsa_path_probe(p, m, mixer_handle, m->profile_set->ignore_dB) < 0)
@@ -5086,6 +5086,7 @@ static int add_profiles_to_probe(
 static void mapping_query_hw_device(pa_alsa_mapping *mapping, snd_pcm_t *pcm) {
     int r;
     snd_pcm_info_t* pcm_info;
+    const char *name;
     snd_pcm_info_alloca(&pcm_info);
 
     r = snd_pcm_info(pcm, pcm_info);
@@ -5097,15 +5098,18 @@ static void mapping_query_hw_device(pa_alsa_mapping *mapping, snd_pcm_t *pcm) {
     /* XXX: It's not clear what snd_pcm_info_get_device() does if the device is
      * not backed by a hw device or if it's backed by multiple hw devices. We
      * only use hw_device_index for HDMI devices, however, and for those the
-     * return value is expected to be always valid, so this shouldn't be a
-     * significant problem. */
-    mapping->hw_device_index = snd_pcm_info_get_device(pcm_info);
+     * return value is expected to be always valid with a couple of known
+     * exceptions, which we try to avoid below */
+    name = snd_pcm_info_get_name(pcm_info);
+
+    if (!spa_strstartswith(name, "a52") && !spa_strstartswith(name, "dcahdmi"))
+        mapping->hw_device_index = snd_pcm_info_get_device(pcm_info);
 }
 
 void pa_alsa_profile_set_probe(
         pa_alsa_profile_set *ps,
         pa_hashmap *mixers,
-        const char *dev_id,
+        uint32_t card_index,
         const pa_sample_spec *ss,
         unsigned default_n_fragments,
         unsigned default_fragment_size_msec) {
@@ -5118,8 +5122,10 @@ void pa_alsa_profile_set_probe(
     pa_hashmap *broken_inputs, *broken_outputs, *used_paths;
     pa_alsa_mapping *selected_fallback_input = NULL, *selected_fallback_output = NULL;
 
+    char dev_id[16];
+    snprintf(dev_id, sizeof(dev_id), "%d", card_index);
+
     pa_assert(ps);
-    pa_assert(dev_id);
     pa_assert(ss);
 
     if (ps->probed)
@@ -5243,7 +5249,7 @@ void pa_alsa_profile_set_probe(
                     if (p->fallback_output && selected_fallback_output == NULL) {
                         selected_fallback_output = m;
                     }
-                    mapping_paths_probe(m, p, PA_ALSA_DIRECTION_OUTPUT, used_paths, mixers);
+                    mapping_paths_probe(m, p, PA_ALSA_DIRECTION_OUTPUT, used_paths, mixers, card_index);
                 }
 
         if (p->input_mappings)
@@ -5253,14 +5259,12 @@ void pa_alsa_profile_set_probe(
                     if (p->fallback_input && selected_fallback_input == NULL) {
                         selected_fallback_input = m;
                     }
-                    mapping_paths_probe(m, p, PA_ALSA_DIRECTION_INPUT, used_paths, mixers);
+                    mapping_paths_probe(m, p, PA_ALSA_DIRECTION_INPUT, used_paths, mixers, card_index);
                 }
     }
 
     /* Clean up */
     profile_finalize_probing(last, NULL);
-
-    pa_alsa_profile_set_drop_unsupported(ps);
 
     paths_drop_unused(ps->input_paths, used_paths);
     paths_drop_unused(ps->output_paths, used_paths);
@@ -5272,6 +5276,95 @@ void pa_alsa_profile_set_probe(
     profile_set_set_availability_groups(ps);
 
     ps->probed = true;
+}
+
+void pa_alsa_profile_set_recheck_hdmi_eld(
+        pa_alsa_profile_set *ps,
+        uint32_t card_index,
+        int device_index,
+        const struct pa_hdmi_eld *eld) {
+
+    pa_alsa_profile *p;
+    pa_alsa_mapping *m;
+    const char *device_string = NULL;
+    void *state;
+
+    pa_assert(ps);
+
+    pa_log_debug("Refreshing HDMI profile-set support on card %u", card_index);
+
+    /* First identify the device we are dealing with. If we only had stereo at
+     * probe time, for example, the hw_device_index for other profiles might be
+     * -1. So we match based on the actual device string when iterating over
+     * mappings below. */
+    PA_HASHMAP_FOREACH(m, ps->mappings, state) {
+        if (m->direction != PA_ALSA_DIRECTION_INPUT && m->hw_device_index == device_index) {
+            device_string = m->device_strings[0];
+            break;
+        }
+    }
+
+    if (!device_string) {
+        pa_log_debug("Could not find device string for %d", device_index);
+        return;
+    }
+
+    /* For each profile containing output HDMI mappings, use the ELD channel
+     * count to determine if the profile is supported by the connected sink.
+     * Other profiles are left untouched. */
+    PA_HASHMAP_FOREACH(p, ps->profiles, state) {
+        uint32_t idx;
+        bool has_hdmi_output_mapping = false;
+        bool supports_hdmi_output_mapping = false;
+        bool supports_input_mapping = true;
+        bool lpcm_channels_unconfirmed = false;
+
+        if (p->profile.flags & (ACP_PROFILE_OFF | ACP_PROFILE_PRO))
+            continue;
+
+        if (p->output_mappings) {
+            PA_IDXSET_FOREACH(m, p->output_mappings, idx) {
+                /* Only handle mappings for the device whose ELD changed */
+                if (!pa_streq(m->device_strings[0], device_string))
+                    continue;
+
+                has_hdmi_output_mapping = true;
+
+                if (eld->lpcm_channels < (int)m->channel_map.channels) {
+                    if (eld->max_channels < (int)m->channel_map.channels) {
+                        p->supported = false;
+                        pa_log_debug("HDMI profile %s disabled (ELD channels did not match)", p->name);
+                        break;
+                    }
+
+                    /* Only non-LPCM SADs have enough channels, so keep the
+                     * profile but do not report it as available */
+                    lpcm_channels_unconfirmed = true;
+                    pa_log_debug("HDMI profile %s availability unknown (only non-LPCM ELD channels matched)", p->name);
+                }
+
+                supports_hdmi_output_mapping = true;
+            }
+        }
+
+        if (has_hdmi_output_mapping)
+            p->lpcm_channels_unconfirmed = lpcm_channels_unconfirmed;
+
+        /* Mappings not affected by the ELD must have been opened during probing */
+        if (p->input_mappings) {
+            PA_IDXSET_FOREACH(m, p->input_mappings, idx) {
+                if (m->supported == 0) {
+                    supports_input_mapping = false;
+                    break;
+                }
+            }
+        }
+
+        if (supports_hdmi_output_mapping && supports_input_mapping) {
+            p->supported = true;
+            pa_log_debug("HDMI profile %s enabled (ELD channels matched)", p->name);
+        }
+    }
 }
 
 void pa_alsa_profile_set_dump(pa_alsa_profile_set *ps) {

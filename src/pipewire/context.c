@@ -18,6 +18,7 @@
 #include <spa/support/dbus.h>
 #include <spa/support/plugin.h>
 #include <spa/support/plugin-loader.h>
+#include <spa/support/varlink.h>
 #include <spa/node/utils.h>
 #include <spa/utils/atomic.h>
 #include <spa/utils/names.h>
@@ -57,6 +58,7 @@ struct data_loop {
 struct impl {
 	struct pw_context this;
 	struct spa_handle *dbus_handle;
+	struct spa_handle *varlink_handle;
 	struct spa_plugin_loader plugin_loader;
 	int recalc;
 	unsigned int recalc_pending:1;
@@ -398,7 +400,7 @@ struct pw_context *pw_context_new(struct pw_loop *main_loop,
 	struct impl *impl;
 	struct pw_context *this;
 	const char *lib, *str;
-	void *dbus_iface = NULL;
+	void *dbus_iface = NULL, *varlink_iface = NULL;
 	uint32_t i, n_support, vm_type;
 	struct pw_properties *conf;
 	struct spa_cpu *cpu;
@@ -548,6 +550,26 @@ struct pw_context *pw_context_new(struct pw_loop *main_loop,
 			pw_log_warn("%p: can't load dbus interface: %s", this, spa_strerror(res));
 		} else {
 			this->support[n_support++] = SPA_SUPPORT_INIT(SPA_TYPE_INTERFACE_DBus, dbus_iface);
+		}
+	}
+	/* Only load varlink support if explicitly requested */
+	if ((str = pw_properties_get(properties, "support.varlink")) != NULL &&
+			pw_properties_parse_bool(str)) {
+		lib = pw_properties_get(properties, PW_KEY_LIBRARY_NAME_VARLINK);
+		if (lib == NULL)
+			lib = "support/libspa-varlink";
+
+		impl->varlink_handle = pw_load_spa_handle(lib,
+				SPA_NAME_SUPPORT_VARLINK, NULL,
+				n_support, this->support);
+
+		if (impl->varlink_handle == NULL) {
+			pw_log_warn("%p: can't load varlink library: %s", this, lib);
+		} else if ((res = spa_handle_get_interface(impl->varlink_handle,
+						SPA_TYPE_INTERFACE_Varlink, &varlink_iface)) < 0) {
+			pw_log_warn("%p: can't load varlink interface: %s", this, spa_strerror(res));
+		} else {
+			this->support[n_support++] = SPA_SUPPORT_INIT(SPA_TYPE_INTERFACE_Varlink, varlink_iface);
 		}
 	}
 	this->n_support = n_support;

@@ -5,6 +5,7 @@ acp_sources = [
   'alsa-ucm.c',
   'alsa-util.c',
   'conf-parser.c',
+  'ext-volume.c',
 ]
 
 acp_c_args = [
@@ -17,6 +18,6 @@ acp_lib = static_library(
   acp_sources,
   c_args : acp_c_args,
   include_directories : [configinc, includes_inc ],
-  dependencies : [ spa_dep, alsa_dep, mathlib, ]
+  dependencies : [ spa_dep, alsa_dep, mathlib ]
   )
 acp_dep = declare_dependency(link_with: acp_lib)

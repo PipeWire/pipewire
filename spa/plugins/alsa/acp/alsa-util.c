@@ -1923,16 +1923,19 @@ __close:
     return NULL;
 }
 
-snd_mixer_t *pa_alsa_open_mixer_for_pcm(pa_hashmap *mixers, snd_pcm_t *pcm, bool probe) {
+snd_mixer_t *pa_alsa_open_mixer_for_pcm(pa_hashmap *mixers, snd_pcm_t *pcm, bool probe, uint32_t fallback_index) {
     snd_pcm_info_t* info;
     snd_pcm_info_alloca(&info);
 
     pa_assert(pcm);
 
     if (snd_pcm_info(pcm, info) >= 0) {
-        int card_idx;
+        int card_idx = snd_pcm_info_get_card(info);
 
-        if ((card_idx = snd_pcm_info_get_card(info)) >= 0)
+        if (card_idx < 0)
+            card_idx = fallback_index;
+
+        if (card_idx >= 0)
             return pa_alsa_open_mixer(mixers, card_idx, probe);
     }
 
@@ -2024,11 +2027,17 @@ int pa_alsa_get_hdmi_eld(snd_hctl_elem_t *elem, pa_hdmi_eld *eld) {
     eld->speakers = elddata[7] & 0x7f;
 
     eld->lpcm_channels = 0;
+    eld->max_channels = 0;
     eld->iec958_codecs = 0;
 
     for (unsigned i = 0; i < sad_count; i++) {
         uint8_t *sad = &elddata[20 + mnl + 3 * i];
 	uint8_t lpcm_channels;
+	/* Lowest 3 bits are channel count - 1, for all coding types */
+	uint8_t channels = (sad[0] & 0x07) + 1;
+
+	if (channels > eld->max_channels)
+		eld->max_channels = channels;
 
         /* https://en.wikipedia.org/wiki/Extended_Display_Identification_Data#Audio_Data_Blocks */
         switch ((sad[0] & 0x78) >> 3) {

@@ -528,6 +528,7 @@ struct spa_bt_device {
 	struct spa_bt_monitor *monitor;
 	struct spa_bt_adapter *adapter;
 	uint32_t id;
+	uint32_t serial;
 	char *path;
 	char *alias;
 	char *address;
@@ -579,6 +580,7 @@ struct spa_bt_device {
 	bool disable_dummy_call;
 };
 
+struct spa_bt_device *spa_bt_device_find_by_serial(uint32_t serial);
 struct spa_bt_device *spa_bt_device_find(struct spa_bt_monitor *monitor, const char *path);
 struct spa_bt_device *spa_bt_device_find_by_address(struct spa_bt_monitor *monitor, const char *remote_address, const char *local_address);
 int spa_bt_device_add_profile(struct spa_bt_device *device, enum spa_bt_profile profile);
@@ -635,7 +637,7 @@ enum spa_bt_transport_state {
 };
 
 struct spa_bt_transport_events {
-#define SPA_VERSION_BT_TRANSPORT_EVENTS	0
+#define SPA_VERSION_BT_TRANSPORT_EVENTS	1
 	uint32_t version;
 
 	void (*destroy) (void *data);
@@ -643,6 +645,8 @@ struct spa_bt_transport_events {
 	void (*state_changed) (void *data, enum spa_bt_transport_state old,
 			enum spa_bt_transport_state state);
 	void (*volume_changed) (void *data);
+	/** The node using the transport will be removed */
+	void (*remove_node) (void *data);
 };
 
 struct spa_bt_transport_implementation {
@@ -668,6 +672,7 @@ struct spa_bt_transport_volume {
 
 struct spa_bt_transport {
 	struct spa_list link;
+	uint32_t serial;
 	struct spa_bt_monitor *monitor;
 	struct spa_bt_backend *backend;
 	char *path;
@@ -725,6 +730,7 @@ struct spa_bt_transport {
 struct spa_bt_transport *spa_bt_transport_create(struct spa_bt_monitor *monitor, char *path, size_t extra);
 void spa_bt_transport_free(struct spa_bt_transport *transport);
 void spa_bt_transport_set_state(struct spa_bt_transport *transport, enum spa_bt_transport_state state);
+struct spa_bt_transport *spa_bt_transport_find_by_serial(uint32_t serial);
 struct spa_bt_transport *spa_bt_transport_find(struct spa_bt_monitor *monitor, const char *path);
 struct spa_bt_transport *spa_bt_transport_find_full(struct spa_bt_monitor *monitor,
                                                     bool (*callback) (struct spa_bt_transport *t, const void *data),
@@ -744,6 +750,7 @@ int spa_bt_transport_ensure_sco_io(struct spa_bt_transport *t, struct spa_loop *
 #define spa_bt_transport_emit_delay_changed(t)		spa_bt_transport_emit(t, delay_changed, 0)
 #define spa_bt_transport_emit_state_changed(t,...)	spa_bt_transport_emit(t, state_changed, 0, __VA_ARGS__)
 #define spa_bt_transport_emit_volume_changed(t)		spa_bt_transport_emit(t, volume_changed, 0)
+#define spa_bt_transport_emit_remove_node(t)		spa_bt_transport_emit(t, remove_node, 1)
 
 #define spa_bt_transport_add_listener(t,listener,events,data) \
         spa_hook_list_append(&(t)->listener_list, listener, events, data)

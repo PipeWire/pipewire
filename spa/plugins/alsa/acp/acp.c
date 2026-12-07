@@ -723,6 +723,7 @@ static bool has_encoder_layout_mapping(pa_card *impl, pa_device_port *port,
 		if (candidate->device.direction == ACP_DIRECTION_PLAYBACK &&
 		    candidate->mapping->channel_map.channels == channels &&
 		    pa_hashmap_get(candidate->ports, port->name) == port &&
+		    port_is_hdmi(candidate, port) &&
 		    find_encoder_base_profile(candidate, port) != NULL)
 			return true;
 	}

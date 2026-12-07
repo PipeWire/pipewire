@@ -669,7 +669,12 @@ static bool select_config(bap_lc3_t *conf, const struct pac_data *pac,	struct sp
 	 * Frame length is not limited by ISO MTU, as kernel will fragment
 	 * and reassemble SDUs as needed.
 	 */
-	if (pac->settings->duplex) {
+	/* A named bluez5.bap.preset is matched against the full PAC mask.
+	 * "auto" keeps the duplex 16/32 kHz preference below.
+	 */
+	if (pac->settings->duplex &&
+			!(pac->settings->qos_name &&
+				!spa_streq(pac->settings->qos_name, "auto"))) {
 		/* 16KHz input is mandatory in BAP v1.0.1 Table 3.5, and 32KHz in TMAP,
 		 * so prefer those for now for input rate in duplex configuration.
 		 *
@@ -806,7 +811,12 @@ static int conf_cmp(const bap_lc3_t *conf1, int res1, const bap_lc3_t *conf2, in
 	PREFER_BOOL(conf->channels & LC3_CHAN_2);
 	PREFER_BOOL(conf->channels & LC3_CHAN_1);
 
-	if (conf->duplex)
+	/* A named bluez5.bap.preset already won above via UINT_MAX.
+	 * Without one, duplex still prefers 16/32 kHz over a higher rate.
+	 */
+	if (conf->duplex &&
+			!(settings && settings->qos_name &&
+				!spa_streq(settings->qos_name, "auto")))
 		PREFER_BOOL(conf->rate & (LC3_CONFIG_FREQ_16KHZ | LC3_CONFIG_FREQ_32KHZ));
 
 	PREFER_EXPR(conf->priority);

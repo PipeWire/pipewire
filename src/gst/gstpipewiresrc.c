@@ -1318,7 +1318,7 @@ gst_pipewire_src_negotiate (GstBaseSrc * basesrc)
       if (state == PW_STREAM_STATE_UNCONNECTED)
         break;
 
-      if (state == PW_STREAM_STATE_ERROR || pwsrc->flushing)
+      if (pwsrc->flushing)
         goto connect_error;
 
       pw_thread_loop_wait (pwsrc->stream->core->loop);

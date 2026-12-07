@@ -149,7 +149,9 @@ struct spa_bt_asha {
 	uint32_t source_clock;
 	bool source_initialized;
 	bool source_epoch_valid;
-	bool join_wait_zero;
+	/* Started after the other side: the first packet carries the seqnum of
+	 * its position on the shared source timeline, not necessarily 0. */
+	bool joined;
 	bool first_packet_pending;
 	uint64_t next_time;
 
@@ -435,7 +437,11 @@ static int set_asha_timer(struct impl *this, struct impl *other)
 			int64_t samples;
 			this->asha->source_origin = other->asha->source_origin;
 			this->asha->source_epoch_valid = other->asha->source_epoch_valid;
-			this->asha->join_wait_zero = this->asha->source_epoch_valid;
+			/* Start with the seqnum of our position on the shared timeline
+			 * instead of waiting for it to wrap to 0, which left this side
+			 * silent for up to 256 packets (5.12 s). Devices accept a
+			 * non-zero first seqnum and play it in sync with the other side. */
+			this->asha->joined = this->asha->source_epoch_valid;
 			samples = this->asha->source_start - this->asha->source_origin;
 			if (samples >= 0)
 				drop_frames(this, (packet_samples - samples % packet_samples) % packet_samples);
@@ -1046,12 +1052,6 @@ static int flush_data(struct impl *this, uint64_t now_time)
 
 	if (this->transport->iso_io && !this->iso_pending)
 		return 0;
-	if (is_asha && this->asha->join_wait_zero) {
-		if (this->asha->flush_pending)
-			return 0;
-		this->silence_frames = 0;
-	}
-
 	total_frames = 0;
 again:
 	written = 0;
@@ -1104,22 +1104,6 @@ again:
 
 		if (is_asha && b->asha_positioned) {
 			uint64_t samples = b->asha_samples + port->ready_offset / port->frame_size;
-			if (this->asha->join_wait_zero) {
-				uint32_t cycle = 256 * (this->block_size / port->frame_size);
-				int64_t position = this->asha->source_start - this->asha->source_origin + (int64_t)samples;
-				uint32_t skip;
-
-				if (samples != this->sample_count + this->tmp_buffer_used / port->frame_size)
-					this->tmp_buffer_used = 0;
-				if (this->tmp_buffer_used == 0) {
-					skip = position < 0 ? (position < -(int64_t)cycle ? cycle : -position) :
-						(cycle - position % cycle) % cycle;
-					if (skip && n_frames) {
-						drop_frames(this, SPA_MIN(skip, n_frames));
-						continue;
-					}
-				}
-			}
 			if (samples != this->sample_count + this->tmp_buffer_used / port->frame_size) {
 				/* A graph gap cannot complete a packet with old partial PCM. */
 				this->tmp_buffer_used = 0;
@@ -1226,7 +1210,8 @@ again:
 			asha->packet_time = get_reference_time(this, NULL);
 			/* Discarded source frames must leave gaps in the wire sequence. */
 			asha->tx_seq = asha_seqnum(this);
-			if (asha->first_packet_pending && asha->source_epoch_valid && asha->tx_seq != 0) {
+			if (asha->first_packet_pending && asha->source_epoch_valid &&
+					!asha->joined && asha->tx_seq != 0) {
 				/* The graph skipped frame zero before the first packet could be sent. */
 				reset_buffer(this);
 				asha_signal_stall(this);
@@ -1762,7 +1747,7 @@ static void media_asha_flush(struct impl *this, bool retry)
 				asha_check_blocked(this, now);
 			spa_log_warn(this->log, "%p: ASHA staged packet expired; dropping seqnum %u for %s",
 					this, asha->tx_seq, address);
-			if (asha->first_packet_pending || asha->join_wait_zero)
+			if (asha->first_packet_pending)
 				asha_signal_stall(this);
 			if (asha->stalled || ++drops >= ASHA_MAX_BURST)
 				goto skip_flush;
@@ -1812,8 +1797,10 @@ static void media_asha_flush(struct impl *this, bool retry)
 		}
 
 		if (written == ASHA_ENCODED_PKT_SZ) {
+			if (asha->first_packet_pending && asha->joined)
+				spa_log_info(this->log, "%p: ASHA %s joined the running set at seqnum %u",
+						this, address, asha->tx_seq);
 			asha->flush_pending = false;
-			asha->join_wait_zero = false;
 			asha->first_packet_pending = false;
 			if (sends > 0 && asha->backlog > 0)
 				asha->backlog--;
@@ -1901,7 +1888,7 @@ static int do_start_transport(struct spa_loop *loop, bool async, uint32_t seq,
 		asha->input_samples = 0;
 		asha->source_initialized = false;
 		asha->source_epoch_valid = false;
-		asha->join_wait_zero = false;
+		asha->joined = false;
 		asha->first_packet_pending = true;
 		asha_reset_rate(this);
 		asha->backlog = 0;

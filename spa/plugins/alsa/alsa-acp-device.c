@@ -272,8 +272,16 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 	}
 	items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_AUDIO_POSITION, positions);
 
-	if (dev->n_codecs > 0) {
-		iec958_codecs_to_json(dev->codecs, dev->n_codecs, codecs, sizeof(codecs));
+	if (dev->n_codecs > 0 || encoder != NULL) {
+		uint32_t list[SPA_N_ELEMENTS(dev->codecs) + 1];
+		uint32_t n_list = dev->n_codecs;
+
+		memcpy(list, dev->codecs, n_list * sizeof(list[0]));
+		/* S/PDIF has no ELD, so selecting an encoder is what says the
+		 * receiver can decode its codec */
+		if (encoder != NULL)
+			list[n_list++] = encoder->iec958_codec;
+		iec958_codecs_to_json(list, n_list, codecs, sizeof(codecs));
 		items[n_items++] = SPA_DICT_ITEM_INIT("iec958.codecs", codecs);
 	}
 	if (encoder != NULL) {

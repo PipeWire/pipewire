@@ -2382,9 +2382,10 @@ const struct pw_properties *pw_filter_get_properties(struct pw_filter *filter, v
 
 static int update_stream_properties(struct pw_filter *filter, struct stream *stream)
 {
-	char name[1024], *value;
-	FILE *f;
-	size_t size;
+	char name[1024];
+	spa_autofree char *value = NULL;
+	spa_autoptr(FILE) f = NULL;
+	size_t size = 0;
 
 	spa_scnprintf(name, sizeof(name), "stream.props.%d", stream->id);
 
@@ -2394,8 +2395,8 @@ static int update_stream_properties(struct pw_filter *filter, struct stream *str
 	pw_properties_serialize_dict(f, &stream->props->dict,
 			PW_PROPERTIES_FLAG_ENCLOSE | PW_PROPERTIES_FLAG_SIMPLE);
 
-	if (fclose(f) != 0)
-		value = NULL;
+	if (fflush(f) != 0)
+		return -errno;
 
 	return pw_filter_update_properties(filter, NULL,
 			&SPA_DICT_ITEMS(

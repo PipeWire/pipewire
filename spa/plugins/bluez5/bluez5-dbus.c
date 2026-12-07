@@ -762,9 +762,89 @@ static void bap_features_clear(struct bap_features *feat)
 	spa_zero(*feat);
 }
 
-const struct spa_dict *get_device_codec_settings(struct spa_bt_device *device, bool bap)
+/*
+ * Append dict items whose keys are not already present.
+ * Earlier sources win (runtime / device over global).
+ */
+static unsigned int append_settings_unique(struct spa_dict_item *items, unsigned int n,
+		unsigned int max, const struct spa_dict *dict)
 {
-    return bap ? device->settings : &device->monitor->global_settings;
+	unsigned int j, k;
+
+	if (dict == NULL || dict->items == NULL || dict->n_items == 0)
+		return n;
+
+	for (j = 0; j < dict->n_items && n < max; ++j) {
+		const struct spa_dict_item *it = &dict->items[j];
+
+		if (it->key == NULL)
+			continue;
+
+		for (k = 0; k < n; ++k) {
+			if (spa_streq(items[k].key, it->key))
+				break;
+		}
+		if (k == n)
+			items[n++] = *it;
+	}
+
+	return n;
+}
+
+/*
+ * From monitor.bluez.properties only take bluez5.bap.* for BAP selection.
+ * Other bluez5.* keys (roles, codecs, HFP backend, A2DP, ...) must not leak
+ * into LC3 select_config / QoS.
+ */
+static unsigned int append_bap_global_settings(struct spa_dict_item *items, unsigned int n,
+		unsigned int max, const struct spa_dict *global)
+{
+	unsigned int j, k;
+
+	if (global == NULL || global->items == NULL || global->n_items == 0)
+		return n;
+
+	for (j = 0; j < global->n_items && n < max; ++j) {
+		const struct spa_dict_item *it = &global->items[j];
+
+		if (it->key == NULL || !spa_strstartswith(it->key, "bluez5.bap."))
+			continue;
+
+		for (k = 0; k < n; ++k) {
+			if (items[k].key != NULL && spa_streq(items[k].key, it->key))
+				break;
+		}
+		if (k == n)
+			items[n++] = *it;
+	}
+
+	return n;
+}
+
+/*
+ * SelectProperties path only: device rules override monitor properties.
+ * Capability probing (get_device_codec_settings) stays device-only so a
+ * global named preset cannot make check_caps fail and hide the codec.
+ */
+static unsigned int append_bap_codec_settings(struct spa_bt_device *device,
+		struct spa_dict_item *items, unsigned int n, unsigned int max)
+{
+	if (device == NULL || items == NULL || n >= max)
+		return n;
+
+	n = append_settings_unique(items, n, max, device->settings);
+	if (device->monitor != NULL)
+		n = append_bap_global_settings(items, n, max, &device->monitor->global_settings);
+	return n;
+}
+
+/*
+ * Unchanged semantics for codec support probing:
+ * BAP -> device->settings (may be NULL); non-BAP -> global_settings.
+ */
+static const struct spa_dict *get_device_codec_settings(struct spa_bt_device *device, bool bap)
+{
+	return bap ? device->settings : &device->monitor->global_settings;
 }
 
 static DBusHandlerResult endpoint_select_configuration(DBusConnection *conn, DBusMessage *m, void *userdata)
@@ -1220,14 +1300,13 @@ static DBusHandlerResult endpoint_select_properties(DBusConnection *conn, DBusMe
 	setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.available-context", available_context);
 	setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.sink", sink ? "true" : "false");
 	setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.duplex", duplex ? "true" : "false");
-	setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.debug", "true");
 	setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.metadata", (void *)ep->metadata);
 	setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.metadata-len", metadata_len);
 	for (j = 0; j < ep->bap_features.dict.n_items && i < SPA_N_ELEMENTS(setting_items); ++i, ++j)
 		setting_items[i] = ep->bap_features.dict.items[j];
-	if (ep->device->settings)
-		for (j = 0; j < ep->device->settings->n_items && i < SPA_N_ELEMENTS(setting_items); ++i, ++j)
-			setting_items[i] = ep->device->settings->items[j];
+	/* Device rules override monitor.bluez.properties (see append_bap_codec_settings). */
+	i = append_bap_codec_settings(ep->device, setting_items, i,
+			SPA_N_ELEMENTS(setting_items));
 	settings = SPA_DICT_INIT(setting_items, i);
 
 	conf_size = codec->select_config(codec, 0, ep->capabilities, ep->capabilities_len,
@@ -1265,8 +1344,8 @@ static DBusHandlerResult endpoint_select_properties(DBusConnection *conn, DBusMe
 			goto error_invalid;
 		}
 
-		if (ep->device->settings) {
-			const char *str = spa_dict_lookup(ep->device->settings, "bluez5.bap.cig");
+		{
+			const char *str = spa_dict_lookup(&settings, "bluez5.bap.cig");
 			uint32_t value;
 
 			if (spa_atou32(str, &value, 0))

@@ -1036,7 +1036,10 @@ static void profile_set_available(pa_card *impl, uint32_t index,
 				old, status);
 }
 
-static enum acp_available encoder_profile_available(pa_alsa_profile *profile)
+static int port_eld_device(pa_card *impl, pa_device_port *p);
+
+static enum acp_available encoder_profile_available(pa_card *impl,
+		pa_alsa_profile *profile)
 {
 	struct acp_card_profile *p = &profile->profile;
 	pa_device_port *port = (pa_device_port *)p->encoder_port;
@@ -1045,6 +1048,9 @@ static enum acp_available encoder_profile_available(pa_alsa_profile *profile)
 	if (p->encoder == NULL || port == NULL ||
 	    port->port.available == ACP_AVAILABLE_NO)
 		return ACP_AVAILABLE_NO;
+	/* without an ELD (S/PDIF) the supported codecs are unknown */
+	if (port_eld_device(impl, port) < 0)
+		return port->port.available;
 	codecs = pa_proplist_gets(port->proplist,
 			ACP_KEY_IEC958_CODECS_DETECTED);
 	codec = spa_type_audio_iec958_codec_to_short_name(
@@ -1058,7 +1064,7 @@ static void update_encoder_profile_available(pa_card *impl,
 {
 	struct acp_card_profile *p = &profile->profile;
 	enum acp_available old = p->available;
-	enum acp_available available = encoder_profile_available(profile);
+	enum acp_available available = encoder_profile_available(impl, profile);
 	pa_device_port *port = (pa_device_port *)p->encoder_port;
 
 	if (old == available)

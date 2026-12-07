@@ -2147,10 +2147,9 @@ static int reconfigure_mode(struct impl *this, enum spa_param_port_config_mode m
 		i = dir->n_ports++;
 		init_port(this, direction, i, 0, false, false, true);
 	}
-	/* emit all port changes */
-	emit_info(this, false);
-
 	other = &this->dir[SPA_DIRECTION_REVERSE(direction)];
+
+	recalc_latencies(this, other->direction);
 
 	need_configure = dir->mode == SPA_PARAM_PORT_CONFIG_MODE_none ||
 		other->mode == SPA_PARAM_PORT_CONFIG_MODE_none;

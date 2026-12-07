@@ -1157,7 +1157,6 @@ static enum pw_stream_state
 wait_started (GstPipeWireSrc *this)
 {
   enum pw_stream_state state, prev_state = PW_STREAM_STATE_UNCONNECTED;
-  const char *error = NULL;
   struct timespec abstime;
   gboolean restart = FALSE;
 
@@ -1175,7 +1174,7 @@ wait_started (GstPipeWireSrc *this)
   }
 
   while (TRUE) {
-    state = pw_stream_get_state (this->stream->pwstream, &error);
+    state = pw_stream_get_state (this->stream->pwstream, NULL);
 
     GST_DEBUG_OBJECT (this, "waiting for started signal, state now %s",
         pw_stream_state_as_string (state));
@@ -1215,14 +1214,13 @@ static enum pw_stream_state
 wait_negotiated (GstPipeWireSrc *this)
 {
   enum pw_stream_state state;
-  const char *error = NULL;
   struct timespec abstime;
 
   pw_thread_loop_get_time (this->stream->core->loop, &abstime,
                   GST_PIPEWIRE_DEFAULT_TIMEOUT * SPA_NSEC_PER_SEC);
 
   while (TRUE) {
-    state = pw_stream_get_state (this->stream->pwstream, &error);
+    state = pw_stream_get_state (this->stream->pwstream, NULL);
 
     GST_DEBUG_OBJECT (this, "waiting for NEGOTIATED, now %s", pw_stream_state_as_string (state));
     if (state == PW_STREAM_STATE_ERROR)
@@ -1254,7 +1252,6 @@ gst_pipewire_src_negotiate (GstBaseSrc * basesrc)
   g_autoptr (GstCaps) peercaps = NULL;
   g_autoptr (GPtrArray) possible = NULL;
   gboolean result = FALSE;
-  const char *error = NULL;
   uint32_t target_id;
 
   /* first see what is possible on our source pad */
@@ -1311,11 +1308,11 @@ gst_pipewire_src_negotiate (GstBaseSrc * basesrc)
   possible = gst_caps_to_format_all (possible_caps);
 
   /* first disconnect */
-  if (pw_stream_get_state(pwsrc->stream->pwstream, &error) != PW_STREAM_STATE_UNCONNECTED) {
+  if (pw_stream_get_state(pwsrc->stream->pwstream, NULL) != PW_STREAM_STATE_UNCONNECTED) {
     GST_DEBUG_OBJECT (basesrc, "disconnect capture");
     pw_stream_disconnect (pwsrc->stream->pwstream);
     while (TRUE) {
-      enum pw_stream_state state = pw_stream_get_state (pwsrc->stream->pwstream, &error);
+      enum pw_stream_state state = pw_stream_get_state (pwsrc->stream->pwstream, NULL);
 
       GST_DEBUG_OBJECT (basesrc, "waiting for UNCONNECTED, now %s", pw_stream_state_as_string (state));
       if (state == PW_STREAM_STATE_UNCONNECTED)
@@ -1715,7 +1712,6 @@ static GstFlowReturn
 gst_pipewire_src_create (GstPushSrc * psrc, GstBuffer ** buffer)
 {
   GstPipeWireSrc *pwsrc;
-  const char *error = NULL;
   GstBuffer *buf;
   gboolean update_time = FALSE, timeout = FALSE;
   GstCaps *caps = NULL;
@@ -1739,7 +1735,7 @@ gst_pipewire_src_create (GstPushSrc * psrc, GstBuffer ** buffer)
     if (pwsrc->stream == NULL)
       goto streaming_error;
 
-    state = pw_stream_get_state (pwsrc->stream->pwstream, &error);
+    state = pw_stream_get_state (pwsrc->stream->pwstream, NULL);
     if (state == PW_STREAM_STATE_ERROR)
       goto streaming_error;
 

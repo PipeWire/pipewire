@@ -1005,7 +1005,6 @@ gst_pipewire_sink_render (GstBaseSink * bsink, GstBuffer * buffer)
 {
   GstPipeWireSink *pwsink;
   GstFlowReturn res = GST_FLOW_OK;
-  const char *error = NULL;
 
   pwsink = GST_PIPEWIRE_SINK (bsink);
 
@@ -1034,7 +1033,7 @@ gst_pipewire_sink_render (GstBaseSink * bsink, GstBuffer * buffer)
   }
 
   pw_thread_loop_lock (pwsink->stream->core->loop);
-  if (pw_stream_get_state (pwsink->stream->pwstream, &error) != PW_STREAM_STATE_STREAMING)
+  if (pw_stream_get_state (pwsink->stream->pwstream, NULL) != PW_STREAM_STATE_STREAMING)
     goto done_unlock;
 
   if (buffer->pool != GST_BUFFER_POOL_CAST (pwsink->stream->pool)) {
@@ -1107,7 +1106,7 @@ gst_pipewire_sink_render (GstBaseSink * bsink, GstBuffer * buffer)
       }
 
       pw_thread_loop_lock (pwsink->stream->core->loop);
-      if (pw_stream_get_state (pwsink->stream->pwstream, &error) != PW_STREAM_STATE_STREAMING) {
+      if (pw_stream_get_state (pwsink->stream->pwstream, NULL) != PW_STREAM_STATE_STREAMING) {
         gst_buffer_unref (b);
         goto done_unlock;
       }

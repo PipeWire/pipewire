@@ -120,6 +120,8 @@ struct port {
 #define ASHA_MAX_BACKLOG        5
 #define ASHA_MAX_BURST          3
 #define ASHA_MAX_IN_FLIGHT      3
+/* Age after which the other side's completion feedback is not combined. */
+#define ASHA_FEEDBACK_FRESH     (3 * SPA_NSEC_PER_SEC)
 
 struct spa_bt_asha {
 	struct {
@@ -128,6 +130,9 @@ struct spa_bt_asha {
 		double samples[50];
 		unsigned int count;
 		bool active;
+		/* Last median completion latency, shared with the peer. */
+		double value;
+		uint64_t value_time;
 	} feedback;
 	struct spa_source flush_source;
 	struct spa_source timer_source;
@@ -274,6 +279,25 @@ static struct spa_list asha_sinks = SPA_LIST_INIT(&asha_sinks);
 static void drop_frames(struct impl *this, uint32_t req);
 static uint64_t get_reference_time(struct impl *this, uint64_t *duration_ns_ret);
 static uint64_t asha_seqnum(struct impl *this);
+
+/* The other side of the set, if it is currently streaming. */
+static struct impl *asha_active_peer(struct impl *this)
+{
+	struct impl *other;
+
+	if (this->transport == NULL)
+		return NULL;
+	spa_list_for_each(other, &asha_sinks, asha_link) {
+		if (this == other || other->transport == NULL || other->asha == NULL)
+			continue;
+		if (this->transport->hisyncid != other->transport->hisyncid)
+			continue;
+		if (!other->transport_started || other->asha->stalled)
+			return NULL;
+		return other;
+	}
+	return NULL;
+}
 
 static struct impl *find_other_asha(struct impl *this)
 {
@@ -1609,15 +1633,37 @@ static uint64_t asha_seqnum(struct impl *this)
  * pressure as a clock measurement. */
 static void asha_reset_rate(struct impl *this)
 {
+	struct impl *peer = asha_active_peer(this);
+
 	spa_zero(this->asha->feedback);
-	spa_bt_rate_control_init(&this->port.ratectl, 0);
+	/* Keep running at the set's rate rather than at nominal: a rate
+	 * difference between the two sides shifts their audio against each
+	 * other. */
+	if (peer && peer->asha->feedback.active)
+		this->port.ratectl = peer->port.ratectl;
+	else
+		spa_bt_rate_control_init(&this->port.ratectl, 0);
 	setup_matching(this);
+}
+
+/* The peer whose feedback can be combined with ours, if any. */
+static struct impl *asha_feedback_peer(struct impl *this, uint64_t now)
+{
+	struct impl *peer = asha_active_peer(this);
+
+	if (peer == NULL || !peer->asha->feedback.active ||
+			peer->asha->feedback.value_time == 0 ||
+			now < peer->asha->feedback.value_time ||
+			now - peer->asha->feedback.value_time > ASHA_FEEDBACK_FRESH)
+		return NULL;
+	return peer;
 }
 
 static void asha_update_rate(struct impl *this, uint64_t now, int64_t realtime)
 {
 	struct spa_bt_asha *asha = this->asha;
 	struct spa_bt_latency *lat = &this->tx_latency;
+	struct impl *peer;
 	double value, duration;
 	unsigned int i, j;
 	int64_t elapsed, wall_elapsed;
@@ -1666,15 +1712,46 @@ static void asha_update_rate(struct impl *this, uint64_t now, int64_t realtime)
 		asha->feedback.samples[j] = value;
 	}
 	value = (asha->feedback.samples[24] + asha->feedback.samples[25]) / 2;
+	asha->feedback.value = value;
+	asha->feedback.value_time = now;
+
+	/*
+	 * The sequence number comes from the frames this side's resampler
+	 * produced, so if the two sides of a set run different corrections the
+	 * same seqnum carries different audio on each side, and the offset grows
+	 * with the integral of the difference. Both links run on the same
+	 * controller clock, so the set needs one rate: one side (the one whose
+	 * impl has the lower pointer; any fixed order will do) runs the
+	 * controller on the mean of both medians and hands its state to the
+	 * other side. If either side's feedback is missing, the other one
+	 * carries on alone.
+	 */
+	peer = asha_feedback_peer(this, now);
+	if (peer && peer < this) {
+		this->port.ratectl = peer->port.ratectl;
+		asha->feedback.active = true;
+		setup_matching(this);
+		return;
+	}
+	if (peer)
+		value = (value + peer->asha->feedback.value) / 2;
 	if (!asha->feedback.active) {
-		spa_bt_rate_control_init(&this->port.ratectl, value);
+		if (peer)
+			this->port.ratectl = peer->port.ratectl;
+		else
+			spa_bt_rate_control_init(&this->port.ratectl, value);
 		asha->feedback.active = true;
 	}
 	spa_bt_rate_control_update(&this->port.ratectl, value, ASHA_CONN_INTERVAL / 2,
 			duration, 5 * SPA_NSEC_PER_SEC, 0.0002);
 	setup_matching(this);
-	spa_log_debug(this->log, "%p: ASHA clock feedback median:%.3f ms correction:%+.3f ppm",
-			this, value / SPA_NSEC_PER_MSEC, (this->port.ratectl.corr - 1) * 1e6);
+	if (peer) {
+		peer->port.ratectl = this->port.ratectl;
+		setup_matching(peer);
+	}
+	spa_log_debug(this->log, "%p: ASHA clock feedback median:%.3f ms correction:%+.3f ppm%s",
+			this, value / SPA_NSEC_PER_MSEC, (this->port.ratectl.corr - 1) * 1e6,
+			peer ? " (set)" : "");
 }
 
 static void media_asha_flush(struct impl *this, bool retry)

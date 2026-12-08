@@ -169,16 +169,13 @@ static int follower_enum_params(struct impl *this,
 }
 
 static int convert_enum_port_config(struct impl *this,
-		int seq, uint32_t id, uint32_t start, uint32_t num,
+		uint32_t id, struct spa_result_node_params *result,
 		const struct spa_pod *filter, struct spa_pod_builder *builder)
 {
 	struct spa_pod *f1, *f2 = NULL, *format = NULL;
 	struct spa_pod_frame f[1];
 	uint32_t fmt_id, fmt_start = 0;
 	int res;
-
-	if (this->convert == NULL)
-		return 0;
 
 	if (id == SPA_PARAM_EnumPortConfig)
 		fmt_id = SPA_PARAM_EnumFormat;
@@ -187,28 +184,44 @@ static int convert_enum_port_config(struct impl *this,
 
 	res = spa_node_port_enum_params_sync(this->follower,
 			this->direction, 0,
-			fmt_id, &fmt_start, NULL, &format, builder);
+			fmt_id, &result->next, NULL, &format, builder);
+	if (res <= 0) {
+		if (result->index > 0)
+			return 0;
+		result->next++;
+		format = NULL;
+	}
 
-	spa_pod_builder_push_object(builder, &f[0],
-		SPA_TYPE_OBJECT_ParamPortConfig, id);
+	spa_pod_builder_push_object(builder, &f[0], SPA_TYPE_OBJECT_ParamPortConfig, id);
 	spa_pod_builder_add(builder,
 			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(this->direction),
 			0);
-	if (res > 0) {
+
+	if (this->convert == NULL) {
+		/* no converter, only passthrough is possible */
+		spa_pod_builder_add(builder,
+				SPA_PARAM_PORT_CONFIG_mode, SPA_POD_Id(SPA_PARAM_PORT_CONFIG_MODE_passthrough),
+				0);
+	}
+	if (format != NULL) {
 		spa_pod_builder_add(builder,
 			SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format),
 			0);
 	}
 	f1 = spa_pod_builder_pop(builder, &f[0]);
 
-	if (filter) {
-		if ((res = spa_pod_filter(builder, &f2, f1, filter)) < 0)
-			return res;
-	}
-	else {
+	if (filter == NULL) {
 		f2 = f1;
+	} else if ((res = spa_pod_filter(builder, &f2, f1, filter)) < 0)
+		return res;
+
+	if (this->convert != NULL) {
+		res = spa_node_enum_params_sync(this->convert, id, &fmt_start, f2, &result->param, builder);
+	} else {
+		result->param = f2;
+		res = f2 != NULL ? 1 : 0;
 	}
-	return spa_node_enum_params(this->convert, seq, id, start, num, f2);
+	return res;
 }
 
 static int impl_node_enum_params(void *object, int seq,
@@ -241,30 +254,7 @@ next:
 	switch (id) {
 	case SPA_PARAM_EnumPortConfig:
 	case SPA_PARAM_PortConfig:
-		if (this->mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
-			struct spa_pod *format = NULL;
-			res = spa_node_port_enum_params_sync(this->follower,
-					this->direction, 0,
-					SPA_PARAM_Format, &result.index, NULL, &format, &b.b);
-
-			switch (result.index) {
-			case 0:
-				result.param = spa_pod_builder_add_object(&b.b,
-					SPA_TYPE_OBJECT_ParamPortConfig, id,
-					SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(this->direction),
-					SPA_PARAM_PORT_CONFIG_mode,      SPA_POD_Id(
-						SPA_PARAM_PORT_CONFIG_MODE_passthrough),
-					SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(format),
-					SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format));
-				result.next++;
-				res = 1;
-				break;
-			default:
-				return 0;
-			}
-		} else {
-			return convert_enum_port_config(this, seq, id, start, num, filter, &b.b);
-		}
+		res = convert_enum_port_config(this, id, &result, filter, &b.b);
 		break;
 	case SPA_PARAM_PropInfo:
 		res = follower_enum_params(this,

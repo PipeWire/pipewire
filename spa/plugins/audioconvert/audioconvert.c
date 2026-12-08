@@ -538,10 +538,11 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 		spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_ParamPortConfig, id);
 		spa_pod_builder_add(b,
 			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(dir->direction),
-			SPA_PARAM_PORT_CONFIG_mode,      SPA_POD_CHOICE_ENUM_Id(4,
+			SPA_PARAM_PORT_CONFIG_mode,      SPA_POD_CHOICE_ENUM_Id(5,
 				SPA_PARAM_PORT_CONFIG_MODE_none,
 				SPA_PARAM_PORT_CONFIG_MODE_none,
 				SPA_PARAM_PORT_CONFIG_MODE_dsp,
+				SPA_PARAM_PORT_CONFIG_MODE_passthrough,
 				SPA_PARAM_PORT_CONFIG_MODE_convert),
 			SPA_PARAM_PORT_CONFIG_monitor,   SPA_POD_CHOICE_Bool(false),
 			SPA_PARAM_PORT_CONFIG_control,   SPA_POD_CHOICE_Bool(false),

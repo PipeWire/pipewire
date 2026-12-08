@@ -565,8 +565,8 @@ const struct acp_encoder encoder_codecs[ACP_N_ENCODERS] = {
 	{
 		.name = "ac3",
 		.description = N_("Digital Surround 5.1 (PipeWire AC-3 Encoder)"),
-		.layout = "5.1",
-		.position = "[ FL, FR, FC, LFE, SL, SR ]",
+		.layout = "5.1R",
+		.position = "[ FL, FR, FC, LFE, RL, RR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_AC3,
 		.channels = 6,
 		.rate = 48000,
@@ -583,8 +583,8 @@ const struct acp_encoder encoder_codecs[ACP_N_ENCODERS] = {
 	{
 		.name = "dts",
 		.description = N_("Digital Surround 5.1 (PipeWire DTS Core Encoder)"),
-		.layout = "5.1",
-		.position = "[ FL, FR, FC, LFE, SL, SR ]",
+		.layout = "5.1R",
+		.position = "[ FL, FR, FC, LFE, RL, RR ]",
 		.iec958_codec = SPA_AUDIO_IEC958_CODEC_DTS,
 		.channels = 6,
 		.rate = 48000,

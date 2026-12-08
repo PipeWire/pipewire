@@ -1226,6 +1226,11 @@ wait_negotiated (GstPipeWireSrc *this)
     if (state == PW_STREAM_STATE_ERROR)
       break;
 
+    if (state == PW_STREAM_STATE_UNCONNECTED) {
+      state = PW_STREAM_STATE_ERROR;
+      break;
+    }
+
     if (this->negotiated)
       break;
 

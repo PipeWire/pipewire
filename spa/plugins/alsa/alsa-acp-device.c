@@ -466,18 +466,15 @@ static struct spa_pod *build_profile(struct spa_pod_builder *b, uint32_t id,
 	return spa_pod_builder_pop(b, &f[0]);
 }
 
-/* A 5.1 encoder on a stereo output (S/PDIF) gives the node more channels
- * than the device has; report the volumes in the node's layout. */
-static uint32_t device_volume_map(struct acp_card *card, struct acp_device *dev,
-		uint32_t *map)
+/* A 5.1 encoder on a stereo output gives the node more channels than the
+ * device has; report the volumes in the node's layout. */
+static uint32_t device_volume_map(struct acp_device *dev, uint32_t *map)
 {
-	struct acp_card_profile *pr = card->active_profile_index < card->n_profiles ?
-			card->profiles[card->active_profile_index] : NULL;
+	const struct acp_encoder *encoder = acp_device_get_encoder(dev);
 	struct spa_audio_layout_info layout;
 
-	if (pr != NULL && (pr->flags & ACP_PROFILE_ENCODER) &&
-	    pr->encoder_device == dev && pr->encoder->channels != dev->format.channels &&
-	    spa_audio_layout_info_parse_name(&layout, sizeof(layout), pr->encoder->layout) > 0) {
+	if (encoder != NULL && encoder->channels != dev->format.channels &&
+	    spa_audio_layout_info_parse_name(&layout, sizeof(layout), encoder->layout) > 0) {
 		memcpy(map, layout.position, layout.n_channels * sizeof(uint32_t));
 		return layout.n_channels;
 	}
@@ -486,7 +483,7 @@ static uint32_t device_volume_map(struct acp_card *card, struct acp_device *dev,
 }
 
 static struct spa_pod *build_route(struct spa_pod_builder *b, uint32_t id,
-	struct acp_card *card, struct acp_port *p, struct acp_device *dev,
+	struct acp_port *p, struct acp_device *dev,
 	uint32_t profile)
 {
 	struct spa_pod_frame f[2];
@@ -545,7 +542,7 @@ static struct spa_pod *build_route(struct spa_pod_builder *b, uint32_t id,
 	spa_pod_builder_pop(b, &f[1]);
 	if (dev != NULL) {
 		uint32_t map[MAX_CHANNELS];
-		uint32_t channels = device_volume_map(card, dev, map);
+		uint32_t channels = device_volume_map(dev, map);
 		float volumes[channels];
 		float soft_volumes[channels];
 		bool mute;
@@ -681,7 +678,7 @@ static int impl_enum_params(void *object, int seq,
 		p = card->ports[result.index];
 		if (SPA_FLAG_IS_SET(p->flags, ACP_PORT_HIDDEN))
 			goto next;
-		param = build_route(&b.b, id, card, p, NULL, SPA_ID_INVALID);
+		param = build_route(&b.b, id, p, NULL, SPA_ID_INVALID);
 		break;
 
 	case SPA_PARAM_Route:
@@ -701,7 +698,7 @@ static int impl_enum_params(void *object, int seq,
 		result.next = result.index + 1;
 		if (SPA_FLAG_IS_SET(p->flags, ACP_PORT_HIDDEN))
 			goto next;
-		param = build_route(&b.b, id, card, p, dev, card->active_profile_index);
+		param = build_route(&b.b, id, p, dev, card->active_profile_index);
 		if (param == NULL)
 			return -errno;
 		break;
@@ -1170,7 +1167,7 @@ static void on_volume_changed(void *data, struct acp_device *dev)
 	struct spa_pod_builder b = { 0 };
 	struct spa_pod_frame f[1];
 	uint32_t map[MAX_CHANNELS];
-	uint32_t n_volume = device_volume_map(this->card, dev, map);
+	uint32_t n_volume = device_volume_map(dev, map);
 	float volume[n_volume];
 	float soft_volume[n_volume];
 

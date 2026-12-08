@@ -2871,6 +2871,19 @@ int acp_device_set_volume_limit(struct acp_device *dev, float min, float max)
 	return 0;
 }
 
+const struct acp_encoder *acp_device_get_encoder(struct acp_device *dev)
+{
+	struct acp_card *card = &((pa_alsa_device*)dev)->card->card;
+	struct acp_card_profile *pr = card->active_profile_index < card->n_profiles ?
+			card->profiles[card->active_profile_index] : NULL;
+
+	if (dev->encoder != NULL)
+		return dev->encoder;
+	if (pr != NULL && (pr->flags & ACP_PROFILE_ENCODER) && pr->encoder_device == dev)
+		return pr->encoder;
+	return NULL;
+}
+
 int acp_device_set_volume(struct acp_device *dev, const float *volume, uint32_t n_volume)
 {
 	pa_alsa_device *d = (pa_alsa_device*)dev;
@@ -2879,6 +2892,7 @@ int acp_device_set_volume(struct acp_device *dev, const float *volume, uint32_t 
 	pa_cvolume v, old_volume;
 	pa_device_port *p;
 	float *volume_limit;
+	const struct acp_encoder *encoder = acp_device_get_encoder(dev);
 
 	if (n_volume == 0)
 		return -EINVAL;
@@ -2890,7 +2904,9 @@ int acp_device_set_volume(struct acp_device *dev, const float *volume, uint32_t 
 	else
 		volume_limit = impl->hard_volume_limit;
 
-	v.channels = d->mapping->channel_map.channels;
+	/* a software volume can have a channel for each of the encoder's */
+	v.channels = encoder != NULL && d->set_volume == NULL ?
+			encoder->channels : d->mapping->channel_map.channels;
 	for (i = 0; i < v.channels; i++)
 		v.values[i] = pa_sw_volume_from_linear(
 				SPA_CLAMPF(volume[i % n_volume], volume_limit[0], volume_limit[1]));

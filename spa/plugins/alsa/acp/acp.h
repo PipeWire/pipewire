@@ -335,6 +335,7 @@ int acp_card_set_profile(struct acp_card *card, uint32_t profile_index, uint32_t
 uint32_t acp_device_find_best_port_index(struct acp_device *dev, const char *name);
 int acp_device_set_port(struct acp_device *dev, uint32_t port_index, uint32_t flags);
 
+const struct acp_encoder *acp_device_get_encoder(struct acp_device *dev);
 int acp_device_set_volume(struct acp_device *dev, const float *volume, uint32_t n_volume);
 int acp_device_get_soft_volume(struct acp_device *dev, float *volume, uint32_t n_volume);
 int acp_device_get_volume(struct acp_device *dev, float *volume, uint32_t n_volume);

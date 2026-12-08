@@ -80,6 +80,7 @@ struct pw_manager_object {
 #define PW_MANAGER_STREAM_TYPE_SOURCE_OUTPUT	(4)
 			uint32_t type;
 			bool monitor;
+			char group[128];
 		} stream;
 	} u;
 };

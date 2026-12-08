@@ -233,6 +233,11 @@ int encoder_init(struct encoder *enc)
 		return -ENOMEM;
 	}
 
+	if (enc->bit_rate > 0)
+		bit_rate = enc->bit_rate;
+	/* IEC 61937 sends each encoded frame, after an 8 byte preamble, in
+	 * the space of frame_size stereo S16 samples */
+	bit_rate = SPA_MIN(bit_rate, (int64_t)(d->frame_size * 4 - 8) * 8 * enc->rate / d->frame_size);
 	d->context->bit_rate = bit_rate;
 	d->context->sample_fmt = sample_fmt;
 	d->context->sample_rate = enc->rate;

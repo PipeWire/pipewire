@@ -21,6 +21,7 @@ struct encoder {
 	uint32_t codec;
 	uint32_t rate;
 	uint32_t n_channels;
+	uint32_t bit_rate;		/* 0 for the codec's default */
 
 	int (*process) (struct encoder *enc, void *dst, const float * SPA_RESTRICT src[],
 			uint32_t n_samples);

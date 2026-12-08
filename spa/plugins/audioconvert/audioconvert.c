@@ -4984,6 +4984,8 @@ impl_init(const struct spa_handle_factory *factory,
 		}
 		else if (spa_streq(k, "iec958.rate"))
 			spa_atou32(s, &this->iec958_rate, 0);
+		else if (spa_streq(k, "iec958.bitrate"))
+			spa_atou32(s, &this->dir[SPA_DIRECTION_OUTPUT].encoder.bit_rate, 0);
 		else if (spa_streq(k, "iec958.layout"))
 			spa_audio_layout_info_parse_name(&this->iec958_layout,
 					sizeof(this->iec958_layout), s);

@@ -1121,6 +1121,11 @@ UNDOCUMENTED
 Enable only specific IEC958 codecs. This can be used to disable some codecs the hardware supports.
 Available values: PCM, AC3, DTS, MPEG, MPEG2-AAC, EAC3, TRUEHD, DTSHD
 
+@PAR@ node-prop  iec958.bitrate    # integer
+Bit rate in bits per second of the AC-3 or DTS encoder.
+The defaults are 192000 for stereo AC-3 and 512000 for 5.1 AC-3, and 512000
+for stereo and 1411200 for 5.1 DTS.
+
 @PAR@ device-prop  api.alsa.split.parent    # boolean
 \parblock
 \copydoc SPA_KEY_API_ALSA_SPLIT_PARENT

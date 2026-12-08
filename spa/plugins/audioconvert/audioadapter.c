@@ -175,7 +175,12 @@ static int convert_enum_port_config(struct impl *this,
 	struct spa_pod *f1, *f2 = NULL, *format = NULL;
 	struct spa_pod_frame f[1];
 	uint32_t fmt_id, fmt_start = 0;
+	bool passthrough;
 	int res;
+
+	/* the converter is not used in passthrough, so it can't report it */
+	passthrough = this->convert == NULL || (id == SPA_PARAM_PortConfig &&
+			this->mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough);
 
 	if (id == SPA_PARAM_EnumPortConfig)
 		fmt_id = SPA_PARAM_EnumFormat;
@@ -197,11 +202,15 @@ static int convert_enum_port_config(struct impl *this,
 			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(this->direction),
 			0);
 
-	if (this->convert == NULL) {
-		/* no converter, only passthrough is possible */
+	if (passthrough) {
 		spa_pod_builder_add(builder,
 				SPA_PARAM_PORT_CONFIG_mode, SPA_POD_Id(SPA_PARAM_PORT_CONFIG_MODE_passthrough),
 				0);
+	}
+	if (passthrough && id == SPA_PARAM_PortConfig && format != NULL) {
+		spa_pod_builder_add(builder,
+			SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(format),
+			0);
 	}
 	if (format != NULL) {
 		spa_pod_builder_add(builder,
@@ -215,7 +224,7 @@ static int convert_enum_port_config(struct impl *this,
 	} else if ((res = spa_pod_filter(builder, &f2, f1, filter)) < 0)
 		return res;
 
-	if (this->convert != NULL) {
+	if (!passthrough) {
 		res = spa_node_enum_params_sync(this->convert, id, &fmt_start, f2, &result->param, builder);
 	} else {
 		result->param = f2;

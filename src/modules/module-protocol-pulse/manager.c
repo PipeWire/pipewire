@@ -706,7 +706,7 @@ static void node_update_children(struct object *o)
 			spa_list_append(&o->child_list, &c->link);
 			update_device_info(&m->this, &c->this, NULL);
 
-			pw_log_warn("%p new %p group %s %d", o, c, group, c->this.u.stream.type);
+			pw_log_debug("%p new %p group %s %d", o, c, group, c->this.u.stream.type);
 
 			if (monitor && c->this.u.stream.type == PW_MANAGER_STREAM_TYPE_SINK) {
 				if ((c = alloc_object(m, o->this.id, o->this.permissions,
@@ -720,6 +720,9 @@ static void node_update_children(struct object *o)
 				c->this.serial = o->this.serial;
 				c->this.index = o->this.index;
 				c->this.u.stream.monitor = true;
+				if (group != NULL)
+					snprintf(c->this.u.stream.group, sizeof (c->this.u.stream.group),
+							"stream.props.%s", group);
 				update_stream_props(c, &o->this.props->dict);
 
 				c->this.u.stream.type = PW_MANAGER_STREAM_TYPE_SOURCE;

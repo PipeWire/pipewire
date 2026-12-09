@@ -453,12 +453,13 @@ int allocBuffers(struct impl *impl, libcamera::Stream *stream, uint32_t& n_plane
 		return res;
 
 	const auto& bufs = impl->allocator.buffers(stream);
-	if (bufs.size() <= 0) {
+	const auto buffer_count = std::min<std::size_t>(MAX_BUFFERS, bufs.size());
+	if (buffer_count <= 0) {
 		res = -ENOBUFS;
 		goto err;
 	}
 
-	for (std::size_t i = 0; i < bufs.size(); i++) {
+	for (std::size_t i = 0; i < buffer_count; i++) {
 		std::unique_ptr<Request> request = impl->camera->createRequest(i);
 		if (!request) {
 			res = -ENOMEM;
@@ -483,7 +484,7 @@ int allocBuffers(struct impl *impl, libcamera::Stream *stream, uint32_t& n_plane
 		goto err;
 	}
 
-	return bufs.size();
+	return buffer_count;
 
 err:
 	impl->requestPool.clear();
@@ -796,6 +797,8 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 	uint32_t n_planes;
 	if ((res = allocBuffers(impl, streamConfig.stream(), n_planes)) < 0)
 		goto error;
+
+	spa_assert(0 < res && std::size_t(res) <= std::size(port->buffers));
 
 	setup_initial_controls(impl->camera->controls(), impl->initial_controls);
 

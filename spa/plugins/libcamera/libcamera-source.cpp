@@ -1486,6 +1486,17 @@ int port_get_format(struct impl *impl, struct port *port,
 			0);
 	}
 
+	if (format.color_space) {
+		auto colorimetry = color_space_to_colorimetry(*format.color_space);
+
+		spa_pod_builder_add(builder,
+			SPA_FORMAT_VIDEO_colorRange, SPA_POD_Id(colorimetry.range),
+			SPA_FORMAT_VIDEO_colorMatrix, SPA_POD_Id(colorimetry.matrix),
+			SPA_FORMAT_VIDEO_transferFunction, SPA_POD_Id(colorimetry.transfer),
+			SPA_FORMAT_VIDEO_colorPrimaries, SPA_POD_Id(colorimetry.primaries),
+			0);
+	}
+
 	*param = spa_pod_builder_pop(builder, &f);
 
 	return 1;

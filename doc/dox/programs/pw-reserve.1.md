@@ -76,4 +76,4 @@ PipeWire is available from <$(PACKAGE_URL)>
 
 # SEE ALSO
 
-[1] https://git.0pointer.net/reserve.git/tree/reserve.txt - A simple device reservation scheme with DBus
+[1] https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/master/doc/dox/api/reserve.txt - A simple device reservation scheme with DBus

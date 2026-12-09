@@ -328,6 +328,7 @@ static inline uint32_t port_type_value(const char *port_type)
 #define METADATA_CONFIG_DEFAULT_SOURCE  "default.configured.audio.source"
 #define METADATA_TARGET_NODE            "target.node"
 #define METADATA_TARGET_OBJECT          "target.object"
+#define METADATA_TARGET_STREAM          "target.stream"
 #define METADATA_FEATURES_AUDIO_MONO    "node.features.audio.mono"
 #define METADATA_BLUETOOTH_HEADSET_AUTOSWITCH "bluetooth.autoswitch-to-headset-profile"
 #define METADATA_BLUETOOTH_PROFILE_PREFERENCE "bluetooth.profile-preference"

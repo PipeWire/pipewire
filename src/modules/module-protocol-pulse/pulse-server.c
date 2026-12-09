@@ -4911,16 +4911,34 @@ static int do_move_stream(struct client *client, uint32_t command, uint32_t tag,
 		target_serial = dev->serial;
 	}
 
-	if ((res = pw_manager_set_metadata(manager, client->metadata_default,
-			o->id,
-			METADATA_TARGET_NODE,
-			SPA_TYPE_INFO_BASE"Id", "%d", target_id)) < 0)
-		return res;
+	if (o->u.stream.group[0]) {
+		char key[512];
+		struct spa_json_builder b;
+		spa_autofree char *ptr = NULL;
+		size_t size;
 
-	if ((res = pw_manager_set_metadata(manager, client->metadata_default,
-			o->id,
-			METADATA_TARGET_OBJECT,
-			SPA_TYPE_INFO_BASE"Id", "%"PRIi64, target_serial)) < 0)
+		snprintf(key, sizeof(key), "target.stream.%s", &o->u.stream.group[13]);
+
+		if ((res = spa_json_builder_memstream(&b, &ptr, &size, 0)) < 0)
+			return res;
+		spa_json_builder_array_push(&b, "{");
+		spa_json_builder_object_stringf(&b, METADATA_TARGET_OBJECT, "%"PRIi64, target_serial);
+		if (dev->u.stream.group[0])
+			spa_json_builder_object_string(&b, METADATA_TARGET_STREAM, &dev->u.stream.group[13]);
+		spa_json_builder_pop(&b, "}");
+		if ((res = spa_json_builder_close(&b)) < 0)
+			return res;
+
+		res = pw_manager_set_metadata(manager, client->metadata_default,
+				o->id, key,
+				SPA_TYPE_INFO_BASE"String:JSON", "%s", ptr);
+	}
+	else {
+		res = pw_manager_set_metadata(manager, client->metadata_default,
+				o->id, METADATA_TARGET_OBJECT,
+				SPA_TYPE_INFO_BASE"Id", "%"PRIi64, target_serial);
+	}
+	if (res < 0)
 		return res;
 
 	name = pw_properties_get(o->props, PW_KEY_NODE_NAME);

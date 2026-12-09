@@ -2759,6 +2759,9 @@ static int set_node_volume_mute(struct pw_manager_object *o,
 
 	spa_pod_builder_push_object(&b, &f[0],
 			SPA_TYPE_OBJECT_Props,  SPA_PARAM_Props);
+	if (o->u.stream.group[0])
+		spa_pod_builder_add(&b,
+				SPA_PROP_group, SPA_POD_String(o->u.stream.group), 0);
 	if (vol)
 		spa_pod_builder_add(&b,
 				volprop, SPA_POD_Array(sizeof(float),
@@ -2770,8 +2773,7 @@ static int set_node_volume_mute(struct pw_manager_object *o,
 				muteprop, SPA_POD_Bool(*mute), 0);
 	param = spa_pod_builder_pop(&b, &f[0]);
 
-	pw_node_set_param((struct pw_node*)proxy,
-		SPA_PARAM_Props, 0, param);
+	pw_node_set_param((struct pw_node*)proxy, SPA_PARAM_Props, 0, param);
 	return 0;
 }
 

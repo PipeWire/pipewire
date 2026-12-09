@@ -142,6 +142,7 @@ struct stream_params {
 	uint32_t stride = 0;
 	uint32_t frame_size = 0;
 	uint32_t n_buffers = 0;
+	uint32_t n_planes = 0;
 };
 
 #define MAX_BUFFERS	32
@@ -162,8 +163,6 @@ struct port {
 	struct impl *impl;
 
 	std::optional<stream_params> current_format;
-
-	uint32_t buffers_blocks = 1;
 
 	struct buffer buffers[MAX_BUFFERS];
 	uint32_t n_buffers = 0;
@@ -443,7 +442,7 @@ std::size_t count_unique_fds(std::span<const libcamera::FrameBuffer::Plane> plan
 	return c;
 }
 
-int allocBuffers(struct impl *impl, struct port *port, libcamera::Stream *stream)
+int allocBuffers(struct impl *impl, libcamera::Stream *stream, uint32_t& n_planes)
 {
 	int res;
 
@@ -478,8 +477,8 @@ int allocBuffers(struct impl *impl, struct port *port, libcamera::Stream *stream
 	 * video frame has to be addressed using more than one memory.
 	 * address. Therefore, need calculate the number of discontiguous
 	 * memory and allocate the specified amount of memory */
-	port->buffers_blocks = count_unique_fds(bufs.front()->planes());
-	if (port->buffers_blocks <= 0) {
+	n_planes = count_unique_fds(bufs.front()->planes());
+	if (n_planes <= 0) {
 		res = -ENOBUFS;
 		goto err;
 	}
@@ -794,7 +793,8 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 	if (res != 0)
 		goto error;
 
-	if ((res = allocBuffers(impl, port, streamConfig.stream())) < 0)
+	uint32_t n_planes;
+	if ((res = allocBuffers(impl, streamConfig.stream(), n_planes)) < 0)
 		goto error;
 
 	setup_initial_controls(impl->camera->controls(), impl->initial_controls);
@@ -812,6 +812,7 @@ int spa_libcamera_set_format(struct impl *impl, struct port *port,
 		.stride = streamConfig.stride,
 		.frame_size = streamConfig.frameSize,
 		.n_buffers = uint32_t(res),
+		.n_planes = n_planes,
 	};
 
 	return 0;
@@ -1305,7 +1306,7 @@ spa_libcamera_alloc_buffers(struct impl *impl, struct port *port,
 	for (uint32_t i = 0; i < n_buffers; i++) {
 		struct buffer *b;
 
-		if (buffers[i]->n_datas != port->buffers_blocks) {
+		if (buffers[i]->n_datas != port->current_format->n_planes) {
 			spa_log_error(impl->log, "invalid number of data planes");
 			return -EINVAL;
 		}
@@ -1821,7 +1822,7 @@ next:
 		param = spa_pod_builder_add_object(&b,
 			SPA_TYPE_OBJECT_ParamBuffers, id,
 			SPA_PARAM_BUFFERS_buffers, SPA_POD_Int(port->current_format->n_buffers),
-			SPA_PARAM_BUFFERS_blocks,  SPA_POD_Int(port->buffers_blocks),
+			SPA_PARAM_BUFFERS_blocks,  SPA_POD_Int(port->current_format->n_planes),
 			SPA_PARAM_BUFFERS_size,    SPA_POD_Int(port->current_format->frame_size),
 			SPA_PARAM_BUFFERS_stride,  SPA_POD_Int(port->current_format->stride));
 		break;

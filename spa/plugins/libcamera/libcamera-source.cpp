@@ -636,20 +636,6 @@ next_fmt:
 		spa_pod_builder_rectangle(&b, frameSize.width, frameSize.height);
 	}
 
-	if (streamConfig.colorSpace) {
-		auto colorimetry = color_space_to_colorimetry(*streamConfig.colorSpace);
-
-		spa_pod_builder_add(&b,
-				SPA_FORMAT_VIDEO_colorRange,
-				SPA_POD_Id(colorimetry.range),
-				SPA_FORMAT_VIDEO_colorMatrix,
-				SPA_POD_Id(colorimetry.matrix),
-				SPA_FORMAT_VIDEO_transferFunction,
-				SPA_POD_Id(colorimetry.transfer),
-				SPA_FORMAT_VIDEO_colorPrimaries,
-				SPA_POD_Id(colorimetry.primaries), 0);
-	}
-
 	const auto *fmt = reinterpret_cast<spa_pod *>(spa_pod_builder_pop(&b, &f[0]));
 	if (spa_pod_filter(&b, &result.param, fmt, filter) < 0)
 		goto next;

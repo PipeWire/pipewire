@@ -199,6 +199,26 @@ struct port {
 		info.params = params;
 		info.n_params = N_PORT_PARAMS;
 	}
+
+	void clear_buffers()
+	{
+		for (std::size_t i = 0; i < n_buffers; i++) {
+			buffer *b = &buffers[i];
+			spa_buffer *sb = b->outbuf;
+
+			for (std::size_t j = 0; j < sb->n_datas; j++) {
+				auto *d = &sb->datas[j];
+
+				d->type = SPA_ID_INVALID;
+				d->data = nullptr;
+				d->fd = -1;
+			}
+
+			*b = {};
+		}
+
+		n_buffers = 0;
+	}
 };
 
 struct impl {
@@ -303,6 +323,20 @@ struct impl {
 		ctrls.clear();
 		return 0;
 	}
+
+	void clear_format()
+	{
+		requestPool.clear();
+
+		for (auto& p : out_ports) {
+			if (!p.current_format)
+				continue;
+
+			p.clear_buffers();
+			std::ignore = allocator.free(p.streamConfig.stream());
+			p.current_format.reset();
+		}
+	}
 };
 
 #define CHECK_PORT(impl,direction,port_id)  ((direction) == SPA_DIRECTION_OUTPUT && (port_id) == 0)
@@ -386,12 +420,6 @@ int spa_libcamera_buffer_recycle(struct impl *impl, struct port *port, uint32_t 
 	return 0;
 }
 
-void freeBuffers(struct impl *impl, struct port *port)
-{
-	impl->requestPool.clear();
-	std::ignore = impl->allocator.free(port->streamConfig.stream());
-}
-
 [[nodiscard]]
 std::size_t count_unique_fds(std::span<const libcamera::FrameBuffer::Plane> planes)
 {
@@ -454,31 +482,10 @@ int allocBuffers(struct impl *impl, struct port *port, unsigned int count)
 	return 0;
 
 err:
-	freeBuffers(impl, port);
+	impl->requestPool.clear();
+	impl->allocator.free(stream);
 
 	return res;
-}
-
-int spa_libcamera_clear_buffers(struct port *port)
-{
-	for (std::size_t i = 0; i < port->n_buffers; i++) {
-		buffer *b = &port->buffers[i];
-		spa_buffer *sb = b->outbuf;
-
-		for (std::size_t j = 0; j < sb->n_datas; j++) {
-			auto *d = &sb->datas[j];
-
-			d->type = SPA_ID_INVALID;
-			d->data = nullptr;
-			d->fd = -1;
-		}
-
-		*b = {};
-	}
-
-	port->n_buffers = 0;
-
-	return 0;
 }
 
 #define MAKE_FMT(pix,fmt,mt,mst) { pix, SPA_VIDEO_FORMAT_ ##fmt, SPA_MEDIA_TYPE_ ##mt, SPA_MEDIA_SUBTYPE_ ##mst }
@@ -1891,9 +1898,7 @@ int port_set_format(struct impl *impl, struct port *port,
 
 	if (!try_only) {
 		spa_libcamera_stream_off(impl);
-		spa_libcamera_clear_buffers(port);
-		freeBuffers(impl, port);
-		port->current_format.reset();
+		impl->clear_format();
 	}
 
 	if (format == nullptr) {
@@ -2002,8 +2007,7 @@ int impl_node_port_use_buffers(void *object,
 
 	if (port->n_buffers) {
 		spa_libcamera_stream_off(impl);
-		if ((res = spa_libcamera_clear_buffers(port)) < 0)
-			return res;
+		port->clear_buffers();
 	}
 	if (n_buffers > 0 && !port->current_format)
 		return -EIO;

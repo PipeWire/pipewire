@@ -19,9 +19,10 @@ project.
 
 ## Humans must interface with the maintainers
 
-- **AI-written merge request (MR) descriptions or commit messages are not
-  allowed**. These are easy to recognize and waste reviewers' time by being a
-  mixture of overly-verbose and often inaccurate.
+- **LLM-generated commits are allowed, but merge requests must be created by
+  the human**. The human must take ownership and responsibility for all
+  submissions, must have a clear understanding of what they are submitting, how
+  it works, and what effects the changes have.
 - **AI-generated responses to reviewer comments are not allowed**. This
   undermines the human-to-human interaction fundamental to code review.
 - **AI-written issue ("work item") descriptions or issue comments are not
@@ -58,12 +59,15 @@ Before proceeding with code changes, you must:
   justifies. If the answer is neither, delete it. In particular, cut anything
   that:
     - explains something the project's developers already know
-    - restates general knowledge about the language, toolkit or the codebase
-    - narrates the reasoning behind an earlier, abandoned attempt
-- The same guidance applies to comments in the code as well.
-- Prefer terse bullets over prose.
-- Verify factual claims in the message (file counts, symbol names, paths)
-  against the actual diff before committing.
+    - restates general knowledge about the language, toolkit, or the codebase
+    - narrates the reasoning behind an earlier, abandoned or incorrect attempt
+- For comments in the code, be concise. In particular, do not include anything
+  that:
+    - would be obvious from a cursory reading of the code
+    - narrates the reasoning behind an earlier, abandoned or incorrect attempt
+- Prefer terse sentences and bullets over prose.
+- Verify factual claims in the message against the actual diff before
+  committing. Conjecture should be avoided.
 - Do not insert "Co-authored by" or similar trailers. The human is deemed to be
   entirely responsible for all submitted work.
 

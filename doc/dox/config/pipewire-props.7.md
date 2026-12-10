@@ -920,6 +920,10 @@ Enable or disable UCM for all devices. Default: unset.
 Expose the ALSA card even if it is busy/in use. Default false. This can be useful when some
 of the PCMs are in use by other applications but the other free PCMs should still be exposed.
 
+@PAR@ monitor-prop  alsa.udev.require-sound-initialized = true  # boolean
+Require the `SOUND_INITIALIZED` uevent property before exposing an ALSA card.
+Set this to `false` on systems not running udev, such as mdevd with libudev-zero.
+
 ## Device properties
 
 @PAR@ device-prop  api.alsa.path    # string

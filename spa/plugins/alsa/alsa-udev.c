@@ -101,6 +101,7 @@ struct impl {
 	struct spa_source usb_source;
 	unsigned int use_acp:1;
 	unsigned int expose_busy:1;
+	unsigned int require_sound_initialized:1;
 	int use_ucm;
 };
 
@@ -172,7 +173,8 @@ static unsigned int get_card_nr(struct impl *this, struct udev_device *udev_devi
 	if ((str = udev_device_get_property_value(udev_device, "SOUND_CLASS")) && spa_streq(str, "modem"))
 		return SPA_ID_INVALID;
 
-	if (udev_device_get_property_value(udev_device, "SOUND_INITIALIZED") == NULL)
+	if (this->require_sound_initialized &&
+	    udev_device_get_property_value(udev_device, "SOUND_INITIALIZED") == NULL)
 		return SPA_ID_INVALID;
 
 	if ((str = udev_device_get_property_value(udev_device, "DEVPATH")) == NULL)
@@ -1269,6 +1271,7 @@ impl_init(const struct spa_handle_factory *factory,
 	this->main_loop = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_Loop);
 	this->main_system = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_System);
 	this->use_ucm = -1;
+	this->require_sound_initialized = true;
 
 	if (this->main_loop == NULL) {
 		spa_log_error(this->log, "a main-loop is needed");
@@ -1291,6 +1294,8 @@ impl_init(const struct spa_handle_factory *factory,
 	this->info.flags = 0;
 
 	if (info) {
+		if ((str = spa_dict_lookup(info, "alsa.udev.require-sound-initialized")) != NULL)
+			this->require_sound_initialized = spa_atob(str);
 		if ((str = spa_dict_lookup(info, "alsa.use-acp")) != NULL)
 			this->use_acp = spa_atob(str);
 		else if ((str = spa_dict_lookup(info, "alsa.udev.expose-busy")) != NULL)

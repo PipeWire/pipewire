@@ -2529,6 +2529,7 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 	impl->ucm.split_enable = false;		/* API addition in 1.2.7 */
 #endif
 
+	impl->ucm.enable_encoders = impl->enable_encoder_profiles;
 	impl->ucm.default_sample_spec.format = PA_SAMPLE_S16NE;
 	impl->ucm.default_sample_spec.rate = impl->rate;
 	impl->ucm.default_sample_spec.channels = 2;

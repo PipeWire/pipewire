@@ -279,6 +279,7 @@ struct pa_alsa_ucm_config {
     unsigned default_fragment_size_msec;
     unsigned default_n_fragments;
     bool split_enable;
+    bool enable_encoders;
 
     snd_use_case_mgr_t *ucm_mgr;
     pa_alsa_ucm_verb *active_verb;

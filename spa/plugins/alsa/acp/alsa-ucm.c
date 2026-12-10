@@ -1561,7 +1561,8 @@ void pa_alsa_ucm_add_port(
         layout_data->core_port->priority = priority - i - 1;
         pa_xfree(layout_name);
     }
-    for (i = 0; has_layouts && i < PA_ELEMENTSOF(encoder_codecs); i++) {
+    for (i = 0; has_layouts && context->ucm->enable_encoders &&
+            i < PA_ELEMENTSOF(encoder_codecs); i++) {
         const struct acp_encoder *encoder = &encoder_codecs[i];
         char *encoder_name = pa_sprintf_malloc("%s:%s-encoder%s", name, encoder->name,
                 encoder->channels == 2 ? "-stereo" : "");

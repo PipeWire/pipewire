@@ -4835,11 +4835,46 @@ static const struct spa_bt_transport_implementation transport_impl = {
 	.set_delay = transport_set_delay,
 };
 
+/* An ASHA transport is created from its remote endpoint (see
+ * setup_asha_transport()), not through SetConfiguration, so the properties of
+ * the transport object are not parsed. Take only Delay from them: BlueZ sets it
+ * to the device's RenderDelay, the time from receiving an audio frame to
+ * playing it.
+ */
+static void asha_transport_update_delay(struct spa_bt_transport *transport,
+		DBusMessageIter *props_iter)
+{
+	struct spa_bt_monitor *monitor = transport->monitor;
+
+	while (dbus_message_iter_get_arg_type(props_iter) != DBUS_TYPE_INVALID) {
+		DBusMessageIter it[2];
+		const char *key;
+		uint16_t value;
+
+		dbus_message_iter_recurse(props_iter, &it[0]);
+		dbus_message_iter_get_basic(&it[0], &key);
+		dbus_message_iter_next(&it[0]);
+		dbus_message_iter_recurse(&it[0], &it[1]);
+
+		if (spa_streq(key, "Delay") &&
+				dbus_message_iter_get_arg_type(&it[1]) == DBUS_TYPE_UINT16) {
+			dbus_message_iter_get_basic(&it[1], &value);
+			spa_log_debug(monitor->log, "transport %p: ASHA Delay=%d",
+					transport, (int)value);
+			transport->delay_us = value * 100;
+			spa_bt_transport_emit_delay_changed(transport);
+		}
+
+		dbus_message_iter_next(props_iter);
+	}
+}
+
 static int setup_asha_transport(struct spa_bt_remote_endpoint *remote_endpoint, struct spa_bt_monitor *monitor)
 {
 	const struct media_codec * const * const media_codecs = monitor->media_codecs;
 	const struct media_codec *codec = NULL;
 	struct spa_bt_transport *transport;
+	unsigned int delay_us = SPA_BT_UNKNOWN_DELAY;
 	char hisyncid[32] = { 0 };
 	char *tpath;
 
@@ -4874,6 +4909,8 @@ static int setup_asha_transport(struct spa_bt_remote_endpoint *remote_endpoint, 
 
 		spa_log_debug(monitor->log, "transport %p: free %s",
 			transport, transport->path);
+		/* Same BlueZ object: its Delay is not announced again */
+		delay_us = transport->delay_us;
 		spa_bt_transport_free(transport);
 	}
 
@@ -4899,6 +4936,7 @@ static int setup_asha_transport(struct spa_bt_remote_endpoint *remote_endpoint, 
 	transport->device = remote_endpoint->device;
 	transport->hisyncid = remote_endpoint->hisyncid;
 	transport->asha_right_side = remote_endpoint->asha_right_side;
+	transport->delay_us = delay_us;
 
 	spa_list_append(&remote_endpoint->device->transport_list, &transport->device_link);
 
@@ -6813,6 +6851,15 @@ static void interface_added(struct spa_bt_monitor *monitor,
 	}
 	else if (spa_streq(interface_name, BLUEZ_DEVICE_SET_INTERFACE)) {
 		device_set_update_props(monitor, object_path, props_iter, NULL);
+	}
+	else if (spa_streq(interface_name, BLUEZ_MEDIA_TRANSPORT_INTERFACE)) {
+		struct spa_bt_transport *transport;
+
+		/* BlueZ exports an ASHA transport after its endpoint, so it
+		 * already exists here (see setup_asha_transport()). */
+		transport = spa_bt_transport_find(monitor, object_path);
+		if (transport != NULL && transport->profile == SPA_BT_PROFILE_ASHA_SINK)
+			asha_transport_update_delay(transport, props_iter);
 	}
 	else if (spa_streq(interface_name, BLUEZ_MEDIA_ENDPOINT_INTERFACE)) {
 		struct spa_bt_remote_endpoint *ep;

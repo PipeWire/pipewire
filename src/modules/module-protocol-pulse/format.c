@@ -922,6 +922,16 @@ const struct spa_pod *format_info_build_param(struct spa_pod_builder *b, uint32_
 			errno = -res;
 			return NULL;
 		}
+		switch (info->encoding) {
+		case ENCODING_EAC3_IEC61937:
+			/* EAC3 has 3 rates, 32, 44.1 and 48KHz. The IEC61937
+			 * carrier for EAC3 runs at 4x the stream rate. */
+			if (res <= 48000)
+				res *= 4;
+			break;
+		default:
+			break;
+		}
 		*rate = i.rate = res;
 		param = spa_format_audio_iec958_build(b, id, &i);
 		break;

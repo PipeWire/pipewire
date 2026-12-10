@@ -2480,7 +2480,7 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 	impl->pro_channels = DEFAULT_CHANNELS;
 	impl->hard_volume_limit[0] = 0.0f;
 	impl->hard_volume_limit[1] = FLT_MAX;
-	impl->enable_encoder_profiles = true;
+	impl->enable_encoder_profiles = ACP_HAVE_ENCODER_STAGE;
 
 	if (props) {
 		if ((s = acp_dict_lookup(props, "api.alsa.use-ucm")) != NULL)
@@ -2513,8 +2513,13 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 			spa_atof(s, &impl->hard_volume_limit[0]);
 		if ((s = acp_dict_lookup(props, "api.acp.max-volume")) != NULL)
 			spa_atof(s, &impl->hard_volume_limit[1]);
-		if ((s = acp_dict_lookup(props, "api.acp.enable-encoder-profiles")) != NULL)
+		if ((s = acp_dict_lookup(props, "api.acp.enable-encoder-profiles")) != NULL) {
 			impl->enable_encoder_profiles = spa_atob(s);
+			if (impl->enable_encoder_profiles && !ACP_HAVE_ENCODER_STAGE) {
+				pa_log_info("Encoder profiles requested, but the encoder stage is not built");
+				impl->enable_encoder_profiles = false;
+			}
+		}
 	}
 
 #if SND_LIB_VERSION < 0x10207

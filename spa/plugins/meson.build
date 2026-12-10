@@ -1,3 +1,8 @@
+iec958_encoder_enabled = (
+  get_option('audioconvert').allowed() and ffmpeg.allowed() and
+  avcodec_dep.found() and avutil_dep.found()
+)
+
 if alsa_dep.found()
   subdir('alsa')
 endif

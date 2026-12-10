@@ -993,6 +993,7 @@ some devices.
 
 @PAR@ device-prop api.acp.enable-encoder-profiles = true  # boolean
 Enable AC-3 and DTS encoder profiles for supported HDMI and S/PDIF ports.
+Requires audioconvert with FFmpeg support. This does not affect passthrough.
 
 @PAR@ device-prop api.acp.disable-pro-audio = false  # boolean
 Disable the "Pro Audio" profile for this device.

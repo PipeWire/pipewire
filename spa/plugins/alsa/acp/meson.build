@@ -10,6 +10,7 @@ acp_sources = [
 acp_c_args = [
   '-DHAVE_ALSA_UCM',
   '-DHAVE_READLINK',
+  '-DACP_HAVE_ENCODER_STAGE=' + (iec958_encoder_enabled ? 'true' : 'false'),
 ]
 
 acp_lib = static_library(

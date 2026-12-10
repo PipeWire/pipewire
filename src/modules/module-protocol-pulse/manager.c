@@ -70,6 +70,7 @@ struct object {
 
 	void *info;
 	unsigned int creating:1;
+	unsigned int initializing:1;
 	unsigned int removing:1;
 
 	struct spa_param_info *params;
@@ -664,13 +665,15 @@ static void node_update_children(struct object *o)
 	spa_list_for_each(p, param_list, link) {
 		enum spa_direction dir;
 		enum spa_param_port_config_mode mode;
-		bool monitor = false, control = false;
+		bool monitor = false, control = false, valid = false;
 		struct spa_pod *format = NULL;
 		const char *group = NULL;
 		struct object *c;
 
 		if (p->id != SPA_PARAM_PortConfig)
 			continue;
+
+		o->initializing = false;
 
 		if (spa_pod_parse_object(p->param,
 				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
@@ -704,7 +707,8 @@ static void node_update_children(struct object *o)
 
 			c->this.u.stream.type = stream_type_from_media_class(&c->this.props->dict);
 			spa_list_append(&o->child_list, &c->link);
-			update_device_info(&m->this, &c->this, NULL);
+			update_device_info(&m->this, &c->this, NULL, &valid);
+			c->initializing = !valid;
 
 			pw_log_debug("%p new %p group %s %d", o, c, group, c->this.u.stream.type);
 
@@ -727,14 +731,16 @@ static void node_update_children(struct object *o)
 
 				c->this.u.stream.type = PW_MANAGER_STREAM_TYPE_SOURCE;
 				spa_list_append(&o->child_list, &c->link);
-				update_device_info(&m->this, &c->this, NULL);
+				update_device_info(&m->this, &c->this, NULL, &valid);
+				c->initializing = !valid;
 			}
 		}
 		else if (o->changed > 0) {
 			int changed = 0;
 			if (info->change_mask & PW_NODE_CHANGE_MASK_PROPS)
 				changed += update_stream_props(c, info->props);
-			changed += update_device_info(&m->this, &c->this, NULL);
+			changed += update_device_info(&m->this, &c->this, NULL, &valid);
+			c->initializing = !valid;
 			c->changed = changed;
 		}
 	}
@@ -750,12 +756,18 @@ int pw_manager_node_state(struct pw_manager_object *obj)
 	return node_state(info->state);
 }
 
+static void node_init(struct object *object)
+{
+	object->initializing = true;
+}
+
 static const struct object_info node_info = {
 	.type = PW_TYPE_INTERFACE_Node,
 	.version = PW_VERSION_NODE,
 	.events = &node_events,
 	.update_children = node_update_children,
 	.destroy = node_destroy,
+	.init = node_init,
 };
 
 /* link */
@@ -969,8 +981,10 @@ static void manager_do_emit(struct manager *m, struct object *o)
 		o->object_info->update_children(o);
 
 	if (o->creating) {
-		o->creating = false;
-		manager_emit_added(m, &o->this);
+		if (!o->initializing) {
+			o->creating = false;
+			manager_emit_added(m, &o->this);
+		}
 	} else if (o->changed > 0) {
 		manager_emit_updated(m, &o->this);
 	}

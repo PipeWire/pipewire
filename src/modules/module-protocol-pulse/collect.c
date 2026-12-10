@@ -335,7 +335,7 @@ static void get_info(struct pw_manager_object *o, enum pw_direction *dir, bool *
 }
 
 int update_device_info(struct pw_manager *manager, struct pw_manager_object *o,
-		struct defs *defs)
+		struct defs *defs, bool *valid)
 {
 	const char *str;
 	struct pw_manager_object *card = NULL;
@@ -371,6 +371,11 @@ int update_device_info(struct pw_manager *manager, struct pw_manager_object *o,
 	if (dev_info != NULL)
 		*dev_info = di;
 
+	if (valid) {
+		*valid = sample_spec_valid(&dev_info->ss) &&
+			channel_map_valid(&dev_info->map) &&
+			volume_valid(&dev_info->volume_info.volume);
+	}
 	return changed;
 }
 
@@ -380,8 +385,7 @@ void get_device_info(struct pw_manager_object *o, struct device_info *info)
 	di = pw_manager_object_get_data(o, "device.info");
 	if (di != NULL) {
 		*info = *di;
-	}
-	else {
+	} else {
 		enum pw_direction direction;
 		get_info(o, &direction, NULL);
 		*info = DEVICE_INFO_INIT(direction);

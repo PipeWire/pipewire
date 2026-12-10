@@ -67,7 +67,7 @@ struct device_info {
 	}
 
 int update_device_info(struct pw_manager *manager, struct pw_manager_object *o,
-		struct defs *defs);
+		struct defs *defs, bool *valid);
 void get_device_info(struct pw_manager_object *device, struct device_info *info);
 
 /* ========================================================================== */

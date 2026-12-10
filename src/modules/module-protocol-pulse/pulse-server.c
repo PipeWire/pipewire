@@ -3765,7 +3765,6 @@ static int fill_sink_info(struct client *client, struct message *m,
 		return -ENOENT;
 	}
 
-
 	if (dev_info.card_id != SPA_ID_INVALID) {
 		struct selector sel = { .id = dev_info.card_id, .type = pw_manager_object_is_card, };
 		card = select_object(manager, &sel);

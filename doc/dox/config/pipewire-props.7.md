@@ -991,6 +991,9 @@ some devices.
 \copydoc SPA_KEY_API_ALSA_SPLIT_ENABLE
 \endparblock
 
+@PAR@ device-prop api.acp.enable-encoder-profiles = true  # boolean
+Enable AC-3 and DTS encoder profiles for supported HDMI and S/PDIF ports.
+
 @PAR@ device-prop api.acp.disable-pro-audio = false  # boolean
 Disable the "Pro Audio" profile for this device.
 

@@ -856,8 +856,9 @@ static void add_profiles(pa_card *impl)
 		cp->devices = ap->out.devices.array.data;
 		pa_hashmap_put(impl->profiles, ap->name, cp);
 	}
-	add_encoder_profiles(impl);
 
+	if (impl->enable_encoder_profiles)
+		add_encoder_profiles(impl);
 
 	/* Add a conspicuous notice if there are errors in the UCM profile */
 	if (broken_ucm) {
@@ -2479,6 +2480,7 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 	impl->pro_channels = DEFAULT_CHANNELS;
 	impl->hard_volume_limit[0] = 0.0f;
 	impl->hard_volume_limit[1] = FLT_MAX;
+	impl->enable_encoder_profiles = true;
 
 	if (props) {
 		if ((s = acp_dict_lookup(props, "api.alsa.use-ucm")) != NULL)
@@ -2511,6 +2513,8 @@ struct acp_card *acp_card_new(uint32_t index, const struct acp_dict *props)
 			spa_atof(s, &impl->hard_volume_limit[0]);
 		if ((s = acp_dict_lookup(props, "api.acp.max-volume")) != NULL)
 			spa_atof(s, &impl->hard_volume_limit[1]);
+		if ((s = acp_dict_lookup(props, "api.acp.enable-encoder-profiles")) != NULL)
+			impl->enable_encoder_profiles = spa_atob(s);
 	}
 
 #if SND_LIB_VERSION < 0x10207

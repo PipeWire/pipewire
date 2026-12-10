@@ -53,6 +53,7 @@ struct pa_card {
 	uint32_t rate;
 	uint32_t pro_channels;
 	float hard_volume_limit[2];
+	bool enable_encoder_profiles;
 
 	pa_alsa_ucm_config ucm;
 	pa_alsa_profile_set *profile_set;

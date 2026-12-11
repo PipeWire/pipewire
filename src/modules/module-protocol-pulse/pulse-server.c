@@ -4928,16 +4928,14 @@ static int do_move_stream(struct client *client, uint32_t command, uint32_t tag,
 		if ((res = spa_json_builder_close(&b)) < 0)
 			return res;
 
-		res = pw_manager_set_metadata(manager, client->metadata_default,
+		if ((res = pw_manager_set_metadata(manager, client->metadata_default,
 				o->id, key,
-				SPA_TYPE_INFO_BASE"String:JSON", "%s", ptr);
+				SPA_TYPE_INFO_BASE"String:JSON", "%s", ptr)) < 0)
+			return res;
 	}
-	else {
-		res = pw_manager_set_metadata(manager, client->metadata_default,
-				o->id, METADATA_TARGET_OBJECT,
-				SPA_TYPE_INFO_BASE"Id", "%"PRIi64, target_serial);
-	}
-	if (res < 0)
+	if ((res = pw_manager_set_metadata(manager, client->metadata_default,
+			o->id, METADATA_TARGET_OBJECT,
+			SPA_TYPE_INFO_BASE"Id", "%"PRIi64, target_serial)) < 0)
 		return res;
 
 	name = pw_properties_get(o->props, PW_KEY_NODE_NAME);

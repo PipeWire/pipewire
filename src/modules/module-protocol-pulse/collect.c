@@ -284,19 +284,24 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 		switch (p->id) {
 		case SPA_PARAM_PortConfig:
 		{
-			const struct spa_pod *format = NULL;
+			const struct spa_pod *format = NULL, *iformat = NULL;
 			if (spa_pod_parse_object(p->param,
 				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
 				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
+				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&iformat),
 				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0) {
 					pw_log_error("cannot parse PortConfig param");
 					continue;
 			}
 			if ((group != NULL && !spa_streq(group, &device->u.stream.group[13])) ||
-			    format == NULL)
+			    (format == NULL && iformat == NULL))
 				continue;
-			format_parse_param(format, true, &dev_info->ss, &dev_info->map,
+			if (iformat == NULL ||
+			    format_parse_param(iformat, true, &dev_info->ss, &dev_info->map,
+					NULL, NULL) < 0)
+				format_parse_param(format, true, &dev_info->ss, &dev_info->map,
 					NULL, NULL);
+
 			break;
 		}
 		case SPA_PARAM_Props:

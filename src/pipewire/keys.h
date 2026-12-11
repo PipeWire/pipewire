@@ -305,7 +305,8 @@ extern "C" {
 								  *  "internal", "speaker", "handset", "tv",
 								  *  "webcam", "microphone", "headset",
 								  *  "headphone", "hands-free", "car", "hifi",
-								  *  "computer", "portable", "gpu" */
+								  *  "computer", "portable", "gpu",
+								  *  "external-gpu" */
 #define PW_KEY_DEVICE_BUS		"device.bus"		/**< bus of the device if applicable. One of
 								  *  "isa", "pci", "usb", "firewire",
 								  *  "bluetooth" */

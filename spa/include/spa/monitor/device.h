@@ -336,7 +336,8 @@ SPA_API_DEVICE int spa_device_send_command(struct spa_device *object,
 								  *  "internal", "speaker", "handset", "tv",
 								  *  "webcam", "microphone", "headset",
 								  *  "headphone", "hands-free", "car", "hifi",
-								  *  "computer", "portable", "gpu" */
+								  *  "computer", "portable", "gpu",
+								  *  "external-gpu" */
 #define SPA_KEY_DEVICE_PROFILE		"device.profile"	/**< profile for the device */
 #define SPA_KEY_DEVICE_PROFILE_SET	"device.profile-set"	/**< profile set for the device */
 #define SPA_KEY_DEVICE_STRING		"device.string"		/**< device string in the underlying

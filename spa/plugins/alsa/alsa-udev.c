@@ -750,7 +750,9 @@ static int emit_added_object_info(struct impl *this, struct card *card)
 		if ((str = udev_device_get_property_value(udev_device, "SOUND_FORM_FACTOR")) && *str) {
 			items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_DEVICE_FORM_FACTOR, str);
 		} else if (is_gpu_card(this, udev_device)) {
-			items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_DEVICE_FORM_FACTOR, "gpu");
+			str = udev_device_get_sysattr_value(udev_device_get_parent(udev_device), "removable");
+			items[n_items++] = SPA_DICT_ITEM_INIT(SPA_KEY_DEVICE_FORM_FACTOR,
+					spa_streq(str, "removable") ? "external-gpu" : "gpu");
 		}
 		info.props = &SPA_DICT_INIT(items, n_items);
 

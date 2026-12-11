@@ -323,10 +323,10 @@ static int idle_node(struct pw_impl_node *this)
 	if (this->pending_state == PW_NODE_STATE_IDLE)
 		return 0;
 
-	if (!this->pause_on_idle)
+	if (this->pause_on_idle)
+		node_deactivate(this);
+	else if (!this->remote)
 		return 0;
-
-	node_deactivate(this);
 
 	res = spa_node_send_command(this->node,
 				    &SPA_NODE_COMMAND_INIT(SPA_NODE_COMMAND_Pause));

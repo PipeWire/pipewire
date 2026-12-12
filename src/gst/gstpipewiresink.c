@@ -628,6 +628,43 @@ on_remove_buffer (void *_data, struct pw_buffer *b)
   }
 }
 
+static GstClockTime
+buffer_pts_to_monotonic (GstPipeWireSink *pwsink, GstBuffer *buffer)
+{
+  GstClockTime pts = GST_BUFFER_PTS (buffer);
+  GstClockTime running, base, now;
+  GstClockTimeDiff diff;
+  g_autoptr (GstClock) clock = NULL;
+
+  if (!GST_CLOCK_TIME_IS_VALID (pts))
+    return GST_CLOCK_TIME_NONE;
+
+  /* GstBaseSink hands us the PTS in segment time. */
+  running = gst_segment_to_running_time (&GST_BASE_SINK (pwsink)->segment,
+                                         GST_FORMAT_TIME, pts);
+  if (!GST_CLOCK_TIME_IS_VALID (running))
+    running = pts;
+
+  clock = gst_element_get_clock (GST_ELEMENT_CAST (pwsink));
+  base = gst_element_get_base_time (GST_ELEMENT_CAST (pwsink));
+  if (clock == NULL || !GST_CLOCK_TIME_IS_VALID (base))
+    return running;
+
+  /* spa_meta_header.pts is in CLOCK_MONOTONIC. The buffer is `running` away
+   * from the current running time, so add that offset to the stream's
+   * monotonic time. */
+  diff = (GstClockTimeDiff) running -
+         (GstClockTimeDiff) (gst_clock_get_time (clock) - base);
+
+  now = pw_stream_get_nsec (pwsink->stream->pwstream);
+  if (diff > 0 && now > G_MAXUINT64 - (GstClockTime) diff)
+    return G_MAXUINT64;
+  if (diff < 0 && now < (GstClockTime) -diff)
+    return 0;
+
+  return now + diff;
+}
+
 static void
 do_send_buffer (GstPipeWireSink *pwsink, GstBuffer *buffer)
 {
@@ -643,7 +680,7 @@ do_send_buffer (GstPipeWireSink *pwsink, GstBuffer *buffer)
 
   if (data->header) {
     data->header->seq = GST_BUFFER_OFFSET (buffer);
-    data->header->pts = GST_BUFFER_PTS (buffer);
+    data->header->pts = buffer_pts_to_monotonic (pwsink, buffer);
     if (GST_BUFFER_DTS(buffer) != GST_CLOCK_TIME_NONE)
       data->header->dts_offset = GST_BUFFER_DTS (buffer) - GST_BUFFER_PTS (buffer);
     else

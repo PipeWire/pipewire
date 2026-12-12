@@ -2904,6 +2904,11 @@ static int impl_node_process(void *object)
 		return SPA_STATUS_HAVE_DATA;
 	}
 
+	/* Status left from before transport start; when following, the
+	 * timer does not run to reset it. */
+	if (io->status == SPA_STATUS_HAVE_DATA && io->buffer_id >= port->n_buffers)
+		io->status = SPA_STATUS_NEED_DATA;
+
 	if (this->asha && this->asha->stalled) {
 		io->status = -EPIPE;
 		return SPA_STATUS_STOPPED;

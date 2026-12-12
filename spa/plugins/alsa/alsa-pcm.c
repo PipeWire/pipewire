@@ -1673,6 +1673,7 @@ skip_channels:
 
 		if (map->channels < min || map->channels > max) {
 			index = (*next)++;
+			index &= 0xffff;
 			goto skip_channels;
 		}
 
@@ -2008,7 +2009,6 @@ static int enum_iec958_formats(struct state *state, uint32_t index, uint32_t *ne
 	if ((res = add_rate(state, 1, 1, true, index & 0xffff, next, 0, params, b)) != 1)
 		return res;
 
-	(*next)++;
 	*result = spa_pod_builder_pop(b, &f[0]);
 	return 1;
 }

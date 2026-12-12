@@ -293,25 +293,9 @@ static struct impl *asha_active_peer(struct impl *this)
 		if (this->transport->hisyncid != other->transport->hisyncid)
 			continue;
 		if (!other->transport_started || other->asha->stalled)
-			return NULL;
+			continue;
 		return other;
 	}
-	return NULL;
-}
-
-static struct impl *find_other_asha(struct impl *this)
-{
-	struct impl *other;
-
-	spa_list_for_each(other, &asha_sinks, asha_link) {
-		if (this == other)
-			continue;
-
-		if (this->transport->hisyncid == other->transport->hisyncid) {
-			return other;
-		}
-	}
-
 	return NULL;
 }
 
@@ -2802,6 +2786,39 @@ static int impl_node_port_reuse_buffer(void *object, uint32_t port_id, uint32_t 
 	return -ENOTSUP;
 }
 
+static int64_t asha_graph_sample(const struct impl *this,
+		const struct spa_io_clock *clock, uint32_t frames)
+{
+	int64_t sample = (clock->position + clock->duration) * clock->rate.num *
+		this->port.current_format.info.raw.rate / clock->rate.denom;
+
+	sample -= frames;
+	if (this->port.rate_match)
+		sample -= this->port.rate_match->delay;
+	return sample;
+}
+
+static void asha_rebase_graph(struct impl *this, const struct spa_io_clock *clock,
+		uint32_t frames)
+{
+	struct spa_bt_asha *asha = this->asha;
+	int64_t start = asha_graph_sample(this, clock, frames) - (int64_t)asha->input_samples;
+
+	/* Keep the running ear's sample-to-sequence mapping on the new graph. */
+	asha->source_origin += start - asha->source_start;
+	asha->source_start = start;
+	asha->source_clock = clock->id;
+	asha->graph_initialized = false;
+
+	drop_frames(this, UINT32_MAX);
+	this->tmp_buffer_used = 0;
+	asha->flush_pending = false;
+	asha->packet_blocked = false;
+	asha->backlog = 0;
+	reset_buffer(this);
+	spa_log_debug(this->log, "%p: ASHA graph handover; keeping transport active", this);
+}
+
 static bool asha_queue_buffer(struct impl *this, struct buffer *buffer, uint32_t frames)
 {
 	struct spa_bt_asha *asha = this->asha;
@@ -2810,10 +2827,17 @@ static bool asha_queue_buffer(struct impl *this, struct buffer *buffer, uint32_t
 
 	if (asha->stalled)
 		return false;
-	if (asha->graph_initialized && (!positioned || clock->id != asha->graph_id ||
-			clock->rate.denom != asha->graph_rate || clock->rate.num != asha->graph_rate_num ||
-			clock->position < asha->graph_position))
-		goto recover;
+	if (asha->graph_initialized) {
+		if (!positioned || clock->rate.denom != asha->graph_rate ||
+				clock->rate.num != asha->graph_rate_num)
+			goto recover;
+		if (clock->id != asha->graph_id || clock->position < asha->graph_position) {
+			if (!asha->source_epoch_valid || asha->first_packet_pending ||
+					asha_active_peer(this) != NULL)
+				goto recover;
+			asha_rebase_graph(this, clock, frames);
+		}
+	}
 	if (positioned) {
 		uint64_t expected = asha->graph_position + asha->graph_duration;
 
@@ -2821,11 +2845,7 @@ static bool asha_queue_buffer(struct impl *this, struct buffer *buffer, uint32_t
 			int64_t start;
 			if (asha->input_samples || asha->set_timer)
 				goto recover;
-			start = (clock->position + clock->duration) * clock->rate.num *
-				this->port.current_format.info.raw.rate / clock->rate.denom;
-			start -= frames;
-			if (this->port.rate_match)
-				start -= this->port.rate_match->delay;
+			start = asha_graph_sample(this, clock, frames);
 			asha->source_start = asha->source_origin = start;
 			asha->source_clock = clock->id;
 			asha->source_initialized = true;
@@ -2945,7 +2965,7 @@ static int impl_node_process(void *object)
 	media_iso_rate_match(this);
 
 	if (this->codec->kind == MEDIA_CODEC_ASHA && !this->asha->set_timer) {
-		struct impl *other = find_other_asha(this);
+		struct impl *other = asha_active_peer(this);
 		if (other && other->asha->ref_t0 != 0) {
 			this->asha->ref_t0 = other->asha->ref_t0;
 			this->seqnum = 0;

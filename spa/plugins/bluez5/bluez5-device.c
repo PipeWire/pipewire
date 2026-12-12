@@ -1847,7 +1847,8 @@ static bool device_set_refresh_asha(struct impl *this)
 	struct device_set next = { .impl = this };
 	struct device_set *old = &this->device_set;
 	struct spa_bt_transport *before = NULL, *after = NULL;
-	bool retain;
+	struct node *set_node = &this->nodes[DEVICE_ID_SINK_SET];
+	bool retain, leader_changed;
 	unsigned int i;
 
 	if (this->profile != DEVICE_PROFILE_ASHA || !old->sink_enabled)
@@ -1861,17 +1862,27 @@ static bool device_set_refresh_asha(struct impl *this)
 		if (next.sink[i].transport && next.sink[i].transport->device == this->bt_dev)
 			after = next.sink[i].transport;
 
-	retain = next.sink_enabled && old->leader == next.leader &&
+	leader_changed = old->leader != next.leader;
+	retain = next.sink_enabled &&
 		spa_streq(old->path, next.path) && before && before == after;
 	device_set_clear(this, &next);
 	if (!retain)
 		return false;
 
-	/* The combine node already watches both side paths. Refresh only listeners
-	 * and volume targets; re-emitting nodes would reacquire the running ear. */
+	/* Only the public set node changes owner. Keep the healthy physical node. */
+	if (leader_changed && set_node->active) {
+		spa_device_emit_object_info(&this->hooks, DEVICE_ID_SINK_SET, NULL);
+		set_node->active = false;
+	}
 	device_set_update(this, old, this->profile);
-	if (old->leader && this->nodes[DEVICE_ID_SINK_SET].active)
-		device_set_update_volumes(&this->nodes[DEVICE_ID_SINK_SET]);
+	if (old->leader) {
+		if (!set_node->active)
+			emit_device_set_node(this, DEVICE_ID_SINK_SET);
+		else
+			device_set_update_volumes(set_node);
+	}
+	if (leader_changed)
+		this->info.change_mask |= SPA_DEVICE_CHANGE_MASK_PROPS;
 	return true;
 }
 

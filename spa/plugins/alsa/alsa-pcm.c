@@ -3187,7 +3187,7 @@ static int update_time(struct state *state, uint64_t current_time, snd_pcm_sfram
 	}
 
 	if (diff < 0)
-		state->next_time += (uint64_t)(diff / corr * 1e9 / state->rate);
+		state->next_time -= (uint64_t)(-(double)diff / corr * 1e9 / state->rate);
 
 	if (SPA_UNLIKELY((state->next_time - state->base_time) > BW_PERIOD)) {
 		double bw;

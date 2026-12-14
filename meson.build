@@ -103,6 +103,7 @@ common_flags = [
   '-Werror=return-type',
   '-Werror=float-conversion',
   '-Werror=constant-conversion',
+  '-Werror=visibility',
 ]
 
 cc_flags = common_flags + [

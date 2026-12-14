@@ -527,7 +527,8 @@ static int deinit_port(struct impl *this, enum spa_direction direction, uint32_t
 
 
 static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t index,
-		const struct spa_pod **param, struct spa_pod_builder *b)
+		const struct spa_pod *filter, const struct spa_pod **param,
+		struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0 ... 1:
@@ -551,6 +552,44 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 			spa_pod_builder_add(b,
 				SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(this->group_name),
 				0);
+		}
+		if (filter != NULL) {
+			const struct spa_pod *format = NULL;
+
+			if (spa_pod_parse_object(filter,
+					SPA_TYPE_OBJECT_ParamPortConfig, NULL,
+					SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&format)) < 0)
+				return -EINVAL;
+
+			if (format != NULL) {
+				struct spa_audio_info info = { 0 };
+
+				if (spa_format_audio_parse(format, &info) < 0)
+					goto done;
+				if (info.media_type != SPA_MEDIA_TYPE_audio)
+					goto done;
+
+				switch (info.media_subtype) {
+				case SPA_MEDIA_SUBTYPE_iec958:
+					if (this->iec958_codec == SPA_AUDIO_IEC958_CODEC_PCM)
+						goto done;
+					/* we are using a codec, change media type to the raw
+					 * format for the encoder/decoder */
+					info.media_subtype = SPA_MEDIA_SUBTYPE_raw;
+					info.info.raw.format = SPA_AUDIO_FORMAT_F32P;
+					info.info.raw.flags = 0;
+					info.info.raw.rate = this->iec958_rate;
+					info.info.raw.channels = this->iec958_layout.n_channels;
+					memcpy(info.info.raw.position, this->iec958_layout.position,
+							this->iec958_layout.n_channels * sizeof(uint32_t));
+					break;
+				default:
+					break;
+				}
+				spa_pod_builder_prop(b, SPA_PARAM_PORT_CONFIG_format, 0);
+				spa_format_audio_build(b, id, &info);
+			}
+done:
 		}
 		*param = spa_pod_builder_pop(b, &f[0]);
 		break;
@@ -1064,7 +1103,7 @@ static int impl_node_enum_params(void *object, int seq,
 	param = NULL;
 	switch (id) {
 	case SPA_PARAM_EnumPortConfig:
-		res = node_param_enum_port_config(this, id, result.index, &param, &b.b);
+		res = node_param_enum_port_config(this, id, result.index, filter, &param, &b.b);
 		break;
 	case SPA_PARAM_PortConfig:
 		res = node_param_port_config(this, id, result.index, &param, &b.b);

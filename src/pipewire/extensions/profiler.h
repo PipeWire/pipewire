@@ -5,11 +5,16 @@
 #ifndef PIPEWIRE_EXT_PROFILER_H
 #define PIPEWIRE_EXT_PROFILER_H
 
+#include <errno.h>
+
 #include <spa/utils/defs.h>
+#include <spa/utils/hook.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct spa_pod;
 
 /** \defgroup pw_profiler Profiler
  * Profiler interface

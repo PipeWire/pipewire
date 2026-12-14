@@ -10,6 +10,8 @@
 #include <spa/utils/dict.h>
 #include <spa/param/param.h>
 
+#include <pipewire/port.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif

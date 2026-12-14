@@ -5,12 +5,22 @@
 #ifndef PIPEWIRE_EXT_CLIENT_NODE_H
 #define PIPEWIRE_EXT_CLIENT_NODE_H
 
+#include <errno.h>
+
 #include <spa/utils/defs.h>
+#include <spa/utils/hook.h>
 #include <spa/param/param.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct spa_command;
+struct spa_dict;
+struct spa_event;
+struct spa_node_info;
+struct spa_pod;
+struct spa_port_info;
 
 /** \defgroup pw_client_node Client Node
  * Client node interface

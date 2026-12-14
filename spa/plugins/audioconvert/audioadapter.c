@@ -76,16 +76,14 @@ struct impl {
 
 	uint64_t info_all;
 	struct spa_node_info info;
-#define IDX_EnumFormat		0
-#define IDX_PropInfo		1
-#define IDX_Props		2
-#define IDX_Format		3
-#define IDX_EnumPortConfig	4
-#define IDX_PortConfig		5
-#define IDX_Latency		6
-#define IDX_ProcessLatency	7
-#define IDX_Tag			8
-#define N_NODE_PARAMS		9
+#define IDX_PropInfo		0
+#define IDX_Props		1
+#define IDX_EnumPortConfig	2
+#define IDX_PortConfig		3
+#define IDX_Latency		4
+#define IDX_ProcessLatency	5
+#define IDX_Tag			6
+#define N_NODE_PARAMS		7
 	struct spa_param_info params[N_NODE_PARAMS];
 	uint32_t convert_params_flags[N_NODE_PARAMS];
 	uint32_t follower_params_flags[N_NODE_PARAMS];
@@ -278,8 +276,6 @@ next:
 		res = follower_enum_params(this,
 				id, IDX_ProcessLatency, &result, filter, &b.b);
 		break;
-	case SPA_PARAM_EnumFormat:
-	case SPA_PARAM_Format:
 	case SPA_PARAM_Latency:
 	case SPA_PARAM_Tag:
 		res = node_port_enum_params_sync(this, this->follower,
@@ -1355,7 +1351,7 @@ static void follower_convert_port_info(void *data,
 				idx = IDX_Tag;
 				break;
 			case SPA_PARAM_EnumFormat:
-				idx = IDX_EnumFormat;
+				idx = IDX_EnumPortConfig;
 				break;
 			default:
 				continue;
@@ -1384,7 +1380,7 @@ static void follower_convert_port_info(void *data,
 				spa_log_debug(this->log, "tag: %d (%s)", res,
 						spa_strerror(res));
 			}
-			if (idx == IDX_EnumFormat) {
+			if (idx == IDX_EnumPortConfig) {
 				spa_log_info(this->log, "new EnumFormat from converter");
 				/* we will renegotiate when restarting */
 				this->recheck_format = true;
@@ -1547,10 +1543,10 @@ static void follower_port_info(void *data,
 
 			switch (info->params[i].id) {
 			case SPA_PARAM_EnumFormat:
-				idx = IDX_EnumFormat;
+				idx = IDX_EnumPortConfig;
 				break;
 			case SPA_PARAM_Format:
-				idx = IDX_Format;
+				idx = IDX_PortConfig;
 				break;
 			case SPA_PARAM_Latency:
 				idx = IDX_Latency;
@@ -1590,13 +1586,11 @@ static void follower_port_info(void *data,
 							spa_strerror(res));
 				}
 				break;
-			case IDX_Format:
+			case IDX_PortConfig:
 				spa_log_debug(this->log, "new format");
-				this->params[IDX_PortConfig].user++;
 				break;
-			case IDX_EnumFormat:
+			case IDX_EnumPortConfig:
 				spa_log_debug(this->log, "new formats");
-				this->params[IDX_EnumPortConfig].user++;
 				/* we will renegotiate when restarting */
 				this->recheck_format = true;
 				break;
@@ -2366,10 +2360,8 @@ impl_init(const struct spa_handle_factory *factory,
 	this->info = SPA_NODE_INFO_INIT();
 	this->info.flags = SPA_NODE_FLAG_RT |
 		SPA_NODE_FLAG_NEED_CONFIGURE;
-	this->params[IDX_EnumFormat] = SPA_PARAM_INFO(SPA_PARAM_EnumFormat, SPA_PARAM_INFO_READ);
 	this->params[IDX_PropInfo] = SPA_PARAM_INFO(SPA_PARAM_PropInfo, SPA_PARAM_INFO_READ);
 	this->params[IDX_Props] = SPA_PARAM_INFO(SPA_PARAM_Props, SPA_PARAM_INFO_READWRITE);
-	this->params[IDX_Format] = SPA_PARAM_INFO(SPA_PARAM_Format, SPA_PARAM_INFO_WRITE);
 	this->params[IDX_EnumPortConfig] = SPA_PARAM_INFO(SPA_PARAM_EnumPortConfig, SPA_PARAM_INFO_READ);
 	this->params[IDX_PortConfig] = SPA_PARAM_INFO(SPA_PARAM_PortConfig, SPA_PARAM_INFO_READWRITE);
 	this->params[IDX_Latency] = SPA_PARAM_INFO(SPA_PARAM_Latency, SPA_PARAM_INFO_READWRITE);

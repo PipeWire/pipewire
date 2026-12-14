@@ -90,6 +90,7 @@ struct impl {
 	uint32_t convert_params_flags[N_NODE_PARAMS];
 	uint32_t follower_params_flags[N_NODE_PARAMS];
 	uint64_t follower_port_flags;
+	int suppress_node_info;
 
 	struct spa_hook_list hooks;
 	struct spa_callbacks callbacks;
@@ -367,30 +368,36 @@ static int activate_io(struct impl *this, bool active)
 	return 0;
 }
 
-static void emit_node_info(struct impl *this, bool full)
+static void emit_node_info(struct impl *this, bool may_suppress, bool full)
 {
 	uint32_t i;
 	uint64_t old = full ? this->info.change_mask : 0;
 
-	spa_log_debug(this->log, "%p: info full:%d change:%08"PRIx64,
-			this, full, this->info.change_mask);
+	if (may_suppress && this->suppress_node_info > 0)
+		return;
+
+	spa_log_debug(this->log, "%p: info full:%d %d change:%08"PRIx64,
+			this, full, this->suppress_node_info, this->info.change_mask);
 
 	if (full)
 		this->info.change_mask = this->info_all;
 	if (this->info.change_mask) {
 		struct spa_dict_item *items;
+		struct spa_dict props;
 		uint32_t n_items = 0;
 
-		if (this->info.props)
-			n_items = this->info.props->n_items;
-		n_items = SPA_MIN(n_items, 1024u);
-		items = alloca((n_items + 2) * sizeof(struct spa_dict_item));
-		for (i = 0; i < n_items; i++)
-			items[i] = this->info.props->items[i];
-		items[n_items++] = SPA_DICT_ITEM_INIT("adapter.auto-port-config", NULL);
-		items[n_items++] = SPA_DICT_ITEM_INIT("audio.adapt.follower", NULL);
-		this->info.props = &SPA_DICT_INIT(items, n_items);
-
+		if (this->info.change_mask & SPA_NODE_CHANGE_MASK_PROPS) {
+			if (this->info.props)
+				n_items = this->info.props->n_items;
+			n_items = SPA_MIN(n_items, 1024u);
+			items = alloca((n_items + 2) * sizeof(struct spa_dict_item));
+			for (i = 0; i < n_items; i++)
+				items[i] = this->info.props->items[i];
+			items[n_items++] = SPA_DICT_ITEM_INIT("adapter.auto-port-config", NULL);
+			items[n_items++] = SPA_DICT_ITEM_INIT("audio.adapt.follower", NULL);
+			props = SPA_DICT_INIT(items, n_items);
+			this->info.props = &props;
+		}
 		if (this->info.change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
 			for (i = 0; i < this->info.n_params; i++) {
 				if (this->params[i].user > 0) {
@@ -403,7 +410,7 @@ static void emit_node_info(struct impl *this, bool full)
 		}
 		spa_node_emit_info(&this->hooks, &this->info);
 		this->info.change_mask = old;
-		spa_zero(this->info.props);
+		this->info.props = NULL;
 	}
 }
 
@@ -878,147 +885,172 @@ static int reconfigure_mode(struct impl *this, enum spa_param_port_config_mode m
 			this->async && this->follower == this->target);
 	this->params[IDX_Props].user++;
 
-	emit_node_info(this, false);
-
 	spa_log_debug(this->log, "%p: passthrough mode %d", this, passthrough);
 
 	return 0;
 }
 
-static int impl_node_set_param(void *object, uint32_t id, uint32_t flags,
-			       const struct spa_pod *param)
+static int node_set_param_format(struct impl *impl, uint32_t id, uint32_t flags,
+		const struct spa_pod *param)
 {
-	int res = 0, res2 = 0;
-	struct impl *this = object;
 	struct spa_audio_info info = { 0 };
 
-	spa_log_debug(this->log, "%p: set param %d", this, id);
+	if (impl->started) {
+		spa_log_error(impl->log, "%p: cannot set Format param: "
+				"node already started", impl);
+		return -EIO;
+	}
+	if (param == NULL) {
+		spa_log_error(impl->log, "%p: attempted to set NULL Format POD", impl);
+		return -EINVAL;
+	}
 
-	switch (id) {
-	case SPA_PARAM_Format:
-		if (this->started) {
-			spa_log_error(this->log, "%p: cannot set Format param: "
-					"node already started", this);
-			return -EIO;
-		}
-		if (param == NULL) {
-			spa_log_error(this->log, "%p: attempted to set NULL Format POD", this);
-			return -EINVAL;
+	if (spa_format_audio_parse(param, &info) < 0) {
+		spa_log_error(impl->log, "%p: cannot set Format param: "
+				"parsing the POD failed", impl);
+		spa_debug_log_pod(impl->log, SPA_LOG_LEVEL_ERROR, 0, NULL, param);
+		return -EINVAL;
+	}
+	if (info.media_subtype != SPA_MEDIA_SUBTYPE_raw) {
+		const char *subtype_name = spa_type_to_short_name(info.media_subtype,
+								spa_type_media_subtype,
+								"<unknown>");
+		spa_log_error(impl->log, "%p: cannot set Format param: "
+				"expected raw subtype, got subtype \"%s\"", impl, subtype_name);
+		return -EINVAL;
+	}
+
+	impl->follower_current_format = info;
+	return 0;
+}
+
+static int node_set_param_port_config(struct impl *impl, uint32_t id, uint32_t flags,
+		const struct spa_pod *param)
+{
+	enum spa_direction dir;
+	enum spa_param_port_config_mode mode;
+	struct spa_pod *format = NULL;
+	int res = 0;
+
+	if (impl->started) {
+		spa_log_error(impl->log, "%p: cannot set PortConfig param: "
+				"node already started", impl);
+		return -EIO;
+	}
+
+	if (spa_pod_parse_object(param,
+			SPA_TYPE_OBJECT_ParamPortConfig, NULL,
+			SPA_PARAM_PORT_CONFIG_direction,	SPA_POD_Id(&dir),
+			SPA_PARAM_PORT_CONFIG_mode,		SPA_POD_Id(&mode),
+			SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format)) < 0) {
+		spa_log_error(impl->log, "%p: cannot set PortConfig param: "
+				"parsing the POD failed", impl);
+		spa_debug_log_pod(impl->log, SPA_LOG_LEVEL_ERROR, 0, NULL, param);
+		return -EINVAL;
+	}
+
+	if (format) {
+		struct spa_audio_info info;
+
+		spa_zero(info);
+		if ((res = spa_format_audio_parse(format, &info)) < 0) {
+			spa_log_error(impl->log, "%p: cannot set PortConfig param: "
+					"parsing format failed: %s", impl, spa_strerror(res));
+			spa_debug_log_pod(impl->log, SPA_LOG_LEVEL_ERROR, 0, NULL, format);
+			return res;
 		}
 
-		if (spa_format_audio_parse(param, &info) < 0) {
-			spa_log_error(this->log, "%p: cannot set Format param: "
-					"parsing the POD failed", this);
-			spa_debug_log_pod(this->log, SPA_LOG_LEVEL_ERROR, 0, NULL, param);
-			return -EINVAL;
-		}
-		if (info.media_subtype != SPA_MEDIA_SUBTYPE_raw) {
+		if (info.media_subtype == SPA_MEDIA_SUBTYPE_raw) {
+			info.info.raw.rate = 0;
+		} else if (mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
 			const char *subtype_name = spa_type_to_short_name(info.media_subtype,
 									spa_type_media_subtype,
 									"<unknown>");
-			spa_log_error(this->log, "%p: cannot set Format param: "
-					"expected raw subtype, got subtype \"%s\"", this, subtype_name);
-			return -EINVAL;
-		}
-
-		this->follower_current_format = info;
-		break;
-
-	case SPA_PARAM_PortConfig:
-	{
-		enum spa_direction dir;
-		enum spa_param_port_config_mode mode;
-		struct spa_pod *format = NULL;
-
-		if (this->started) {
-			spa_log_error(this->log, "%p: cannot set PortConfig param: "
-					"node already started", this);
-			return -EIO;
-		}
-
-		if (spa_pod_parse_object(param,
-				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
-				SPA_PARAM_PORT_CONFIG_direction,	SPA_POD_Id(&dir),
-				SPA_PARAM_PORT_CONFIG_mode,		SPA_POD_Id(&mode),
-				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format)) < 0) {
-			spa_log_error(this->log, "%p: cannot set PortConfig param: "
-					"parsing the POD failed", this);
-			spa_debug_log_pod(this->log, SPA_LOG_LEVEL_ERROR, 0, NULL, param);
-			return -EINVAL;
-		}
-
-		if (format) {
-			struct spa_audio_info info;
-
-			spa_zero(info);
-			if ((res = spa_format_audio_parse(format, &info)) < 0) {
-				spa_log_error(this->log, "%p: cannot set PortConfig param: "
-						"parsing format failed: %s", this, spa_strerror(res));
-				spa_debug_log_pod(this->log, SPA_LOG_LEVEL_ERROR, 0, NULL, format);
-				return res;
-			}
-
-			if (info.media_subtype == SPA_MEDIA_SUBTYPE_raw) {
-				info.info.raw.rate = 0;
-			} else if (mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
-				const char *subtype_name = spa_type_to_short_name(info.media_subtype,
-										spa_type_media_subtype,
-										"<unknown>");
-				spa_log_error(this->log, "%p: cannot set PortConfig param: "
-						"subtype \"%s\" is not supported", this, subtype_name);
-				return -ENOTSUP;
-			}
-
-			this->default_format = info;
-		}
-
-		switch (mode) {
-		case SPA_PARAM_PORT_CONFIG_MODE_none:
-			spa_log_error(this->log, "%p: cannot set PortConfig param: "
-					"\"none\" config mode is not supported", this);
+			spa_log_error(impl->log, "%p: cannot set PortConfig param: "
+					"subtype \"%s\" is not supported", impl, subtype_name);
 			return -ENOTSUP;
-		case SPA_PARAM_PORT_CONFIG_MODE_passthrough:
-			if ((res = reconfigure_mode(this, mode, dir, format)) < 0)
-				return res;
-			break;
-		case SPA_PARAM_PORT_CONFIG_MODE_convert:
-		case SPA_PARAM_PORT_CONFIG_MODE_dsp:
-			if ((res = reconfigure_mode(this, mode, dir, NULL)) < 0)
-				return res;
-			break;
-		default:
-			spa_log_error(this->log, "%p: invalid config mode when setting PortConfig param",
-					this);
-			return -EINVAL;
 		}
 
-		if (this->target != this->follower) {
-			if ((res = spa_node_set_param(this->target, id, flags, param)) < 0)
-				return res;
-
-			res = recalc_latency(this, this->follower, this->direction, 0, this->target);
-		}
-		break;
+		impl->default_format = info;
 	}
 
-	case SPA_PARAM_Props:
-	{
-		int in_set_param = ++this->in_set_param;
-		res = spa_node_set_param(this->follower, id, flags, param);
-		if (this->target != this->follower && this->in_set_param == in_set_param)
-			res2 = spa_node_set_param(this->target, id, flags, param);
-		if (res < 0 && res2 < 0)
+	switch (mode) {
+	case SPA_PARAM_PORT_CONFIG_MODE_none:
+		spa_log_error(impl->log, "%p: cannot set PortConfig param: "
+				"\"none\" config mode is not supported", impl);
+		return -ENOTSUP;
+	case SPA_PARAM_PORT_CONFIG_MODE_passthrough:
+		if ((res = reconfigure_mode(impl, mode, dir, format)) < 0)
 			return res;
-		res = 0;
 		break;
+	case SPA_PARAM_PORT_CONFIG_MODE_convert:
+	case SPA_PARAM_PORT_CONFIG_MODE_dsp:
+		if ((res = reconfigure_mode(impl, mode, dir, NULL)) < 0)
+			return res;
+		break;
+	default:
+		spa_log_error(impl->log, "%p: invalid config mode when setting PortConfig param",
+				impl);
+		return -EINVAL;
 	}
+
+	if (impl->target != impl->follower) {
+		if ((res = spa_node_set_param(impl->target, id, flags, param)) < 0)
+			return res;
+
+		res = recalc_latency(impl, impl->follower, impl->direction, 0, impl->target);
+	}
+	return res;
+}
+
+static int node_set_param_props(struct impl *impl, uint32_t id, uint32_t flags,
+		const struct spa_pod *param)
+{
+	int in_set_param = ++impl->in_set_param;
+	int res = 0, res2 = 0;
+	res = spa_node_set_param(impl->follower, id, flags, param);
+	if (impl->target != impl->follower && impl->in_set_param == in_set_param)
+		res2 = spa_node_set_param(impl->target, id, flags, param);
+	if (res < 0 && res2 < 0)
+		return res;
+	return 0;
+}
+
+static int node_set_param_process_latency(struct impl *impl, uint32_t id, uint32_t flags,
+		const struct spa_pod *param)
+{
+	return spa_node_set_param(impl->follower, id, flags, param);
+}
+
+static int impl_node_set_param(void *object, uint32_t id, uint32_t flags,
+			       const struct spa_pod *param)
+{
+	struct impl *this = object;
+	int res;
+
+	spa_log_debug(this->log, "%p: set param %d", this, id);
+
+	this->suppress_node_info++;
+
+	switch (id) {
+	case SPA_PARAM_Format:
+		res = node_set_param_format(this, id, flags, param);
+		break;
+	case SPA_PARAM_PortConfig:
+		res = node_set_param_port_config(this, id, flags, param);
+		break;
+	case SPA_PARAM_Props:
+		res = node_set_param_props(this, id, flags, param);
+		break;
 	case SPA_PARAM_ProcessLatency:
-		res = spa_node_set_param(this->follower, id, flags, param);
+		res = node_set_param_process_latency(this, id, flags, param);
 		break;
 	default:
 		res = -ENOTSUP;
 		break;
 	}
+	this->suppress_node_info--;
+	emit_node_info(this, true, false);
 	return res;
 }
 
@@ -1291,7 +1323,7 @@ static void convert_node_info(void *data, const struct spa_node_info *info)
 			spa_log_debug(this->log, "param %d changed", info->params[i].id);
 		}
 	}
-	emit_node_info(this, false);
+	emit_node_info(this, true, false);
 }
 
 static void follower_convert_port_info(void *data,
@@ -1415,6 +1447,7 @@ static void follower_info(void *data, const struct spa_node_info *info)
 {
 	struct impl *this = data;
 	uint32_t i;
+	bool may_suppress = true;
 
 	spa_log_debug(this->log, "%p: info change:%08"PRIx64" %d:%d", this,
 			info->change_mask, info->max_input_ports, info->max_output_ports);
@@ -1446,6 +1479,7 @@ static void follower_info(void *data, const struct spa_node_info *info)
 	if (info->change_mask & SPA_NODE_CHANGE_MASK_PROPS) {
 		this->info.change_mask |= SPA_NODE_CHANGE_MASK_PROPS;
 		this->info.props = info->props;
+		may_suppress = false;
 	}
 	if (info->change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
 		for (i = 0; i < info->n_params; i++) {
@@ -1481,10 +1515,7 @@ static void follower_info(void *data, const struct spa_node_info *info)
 			spa_log_debug(this->log, "param %d changed", info->params[i].id);
 		}
 	}
-	emit_node_info(this, false);
-
-	spa_zero(this->info.props);
-	this->info.change_mask &= ~SPA_NODE_CHANGE_MASK_PROPS;
+	emit_node_info(this, may_suppress, false);
 }
 
 static void follower_port_info(void *data,
@@ -1577,7 +1608,7 @@ static void follower_port_info(void *data,
 			spa_log_debug(this->log, "param %d changed", info->params[i].id);
 		}
 	}
-	emit_node_info(this, false);
+	emit_node_info(this, true, false);
 
 	if (this->target == this->follower)
 	      spa_node_emit_port_info(&this->hooks, direction, port_id, info);
@@ -1723,7 +1754,7 @@ static int impl_node_add_listener(void *object,
 		}
 		this->add_listener = false;
 
-		emit_node_info(this, true);
+		emit_node_info(this, false, true);
 	}
 	spa_hook_list_join(&this->hooks, &save);
 

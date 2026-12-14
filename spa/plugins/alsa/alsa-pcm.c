@@ -221,6 +221,8 @@ static int alsa_set_param(struct state *state, const char *k, const char *s)
 	} else if (spa_streq(k, "iec958.codecs")) {
 		spa_alsa_parse_iec958_codecs(&state->iec958_codecs, s, strlen(s));
 		fmt_change++;
+	} else if (spa_streq(k, "iec958.codec")) {
+		state->iec958_codec = spa_type_audio_iec958_codec_from_short_name(s);
 	} else if (spa_streq(k, "api.alsa.period-size")) {
 		state->default_period_size = atoi(s);
 	} else if (spa_streq(k, "api.alsa.period-num")) {
@@ -1811,6 +1813,9 @@ static int enum_pcm_formats(struct state *state, uint32_t index, uint32_t *next,
 	unsigned int rrate, rchannels;
 	struct spa_pod_choice *choice;
 
+	if (state->iec958_codec != 0)
+		return 0;
+
 	hndl = state->hndl;
 	snd_pcm_hw_params_alloca(&params);
 	CHECK(snd_pcm_hw_params_any(hndl, params), "Broken configuration: no configurations available");
@@ -1961,6 +1966,9 @@ static int enum_iec958_formats(struct state *state, uint32_t index, uint32_t *ne
 		return 0;
 	if (state->iec958_codecs == 0)
 		return 0;
+	if (state->iec958_codec != 0 &&
+	    (state->iec958_codecs & (1LL << state->iec958_codec)) == 0)
+		return 0;
 
 	hndl = state->hndl;
 	snd_pcm_hw_params_alloca(&params);
@@ -2001,7 +2009,8 @@ static int enum_iec958_formats(struct state *state, uint32_t index, uint32_t *ne
 		if (!codec_supported(codecs[i], chmax, rmax))
 			continue;
 		if (c++ == 0)
-			spa_pod_builder_id(b, codecs[i]);
+			spa_pod_builder_id(b,
+				state->iec958_codec != 0 ? state->iec958_codec : codecs[i]);
 		spa_pod_builder_id(b, codecs[i]);
 	}
 	spa_pod_builder_pop(b, &f[1]);

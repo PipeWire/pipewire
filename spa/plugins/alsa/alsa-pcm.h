@@ -241,6 +241,7 @@ struct state {
 	unsigned int use_period_size_min_as_headroom:1;
 
 	uint64_t iec958_codecs;
+	uint32_t iec958_codec;
 
 	int64_t sample_count;
 

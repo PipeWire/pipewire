@@ -162,6 +162,7 @@ struct rtp_stream {
 	unsigned direct_timestamp:1;
 	unsigned delay_compensation:1;
 	unsigned always_process:1;
+	unsigned may_pause:1;
 	unsigned have_sync:1;
 	unsigned receiving:1;
 	unsigned first:1;
@@ -568,6 +569,14 @@ static int stream_stop(struct rtp_stream *impl)
 	return 0;
 }
 
+static int do_reset_sync(struct spa_loop *loop, bool async, uint32_t seq,
+		const void *data, size_t size, void *user_data)
+{
+	struct rtp_stream *impl = user_data;
+	rtp_stream_reset_receiver(impl);
+	return 0;
+}
+
 static void on_stream_state_changed(void *d, enum pw_stream_state old,
 		enum pw_stream_state state, const char *error)
 {
@@ -585,9 +594,17 @@ static void on_stream_state_changed(void *d, enum pw_stream_state old,
 				pw_log_error("failed to start RTP stream: %m");
 			break;
 		case PW_STREAM_STATE_PAUSED:
-			if (!impl->always_process)
-				stream_stop(impl);
-			impl->have_sync = false;
+			if (impl->may_pause) {
+				int res = pw_loop_locked(impl->data_loop, do_reset_sync,
+						0, NULL, 0, impl);
+				if (res < 0)
+					pw_log_error("failed to reset RTP synchronization: %s",
+							spa_strerror(res));
+			} else {
+				if (!impl->always_process)
+					stream_stop(impl);
+				impl->have_sync = false;
+			}
 			break;
 		default:
 			break;
@@ -850,6 +867,8 @@ struct rtp_stream *rtp_stream_new(struct pw_core *core,
 	impl->ignore_ssrc = pw_properties_get_bool(props, "sess.ignore-ssrc", false);
 	impl->direct_timestamp = pw_properties_get_bool(props, "sess.ts-direct", false);
 	impl->delay_compensation = pw_properties_get_bool(props, "sess.delay-compensation", false);
+	impl->may_pause = direction == PW_DIRECTION_OUTPUT &&
+		pw_properties_get_bool(props, "stream.may-pause", false);
 
 	if (direction == PW_DIRECTION_INPUT) {
 		impl->ssrc = pw_properties_get_uint32(props, "rtp.sender-ssrc", pw_rand32());
@@ -1049,6 +1068,8 @@ struct rtp_stream *rtp_stream_new(struct pw_core *core,
 	spa_pod_builder_init(&b, buffer, sizeof(buffer));
 
 	flags = PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS;
+	if (impl->may_pause)
+		flags |= PW_STREAM_FLAG_INACTIVE;
 
 	switch (impl->info.media_subtype) {
 	case SPA_MEDIA_SUBTYPE_raw:
@@ -1111,7 +1132,7 @@ struct rtp_stream *rtp_stream_new(struct pw_core *core,
 		goto out;
 	}
 
-	if (impl->always_process &&
+	if (impl->always_process && !impl->may_pause &&
 		(res = stream_start(impl)) < 0)
 		goto out;
 
@@ -1133,6 +1154,18 @@ out:
 	}
 	errno = -res;
 	return NULL;
+}
+
+int rtp_stream_start(struct rtp_stream *s)
+{
+	return stream_start(s);
+}
+
+void rtp_stream_reset_receiver(struct rtp_stream *s)
+{
+	rtp_stream_clear_queued_packets(s);
+	s->have_sync = false;
+	s->have_ssrc = s->fixed_ssrc;
 }
 
 void rtp_stream_destroy(struct rtp_stream *s)

@@ -84,6 +84,10 @@ struct rtp_stream *rtp_stream_new(struct pw_core *core,
 		const struct rtp_stream_events *events, void *data);
 
 void rtp_stream_destroy(struct rtp_stream *s);
+/* Start the RTP stream and open its connection from the main loop. */
+int rtp_stream_start(struct rtp_stream *s);
+/* Call on the RTP data loop or while holding its lock. */
+void rtp_stream_reset_receiver(struct rtp_stream *s);
 
 int rtp_stream_update_properties(struct rtp_stream *s, const struct spa_dict *dict);
 

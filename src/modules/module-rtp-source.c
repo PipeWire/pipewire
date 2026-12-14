@@ -68,11 +68,16 @@
  * - `sess.delay-compensation = <bool>`: Do end-to-end delay compensation, default false.
  *                Only used in constant latency mode. When true sess.latency.msec sets
  *                a target latency for the entire graph instead of a fixed network buffer.
- * - `stream.may-pause = <bool>`: pause the stream when no data is reveived, default false
+ * - `stream.may-pause = <bool>`: start inactive, activate on valid RTP packets, and
+ *   pause when no data is received, default false. When true, the RTP listener opens
+ *   at module load and stays open while the stream is paused or unlinked.
+ *   When false, the listener opens when the stream starts and closes when the
+ *   stream stops; it is not kept open just to wait for packets while paused.
  * - `stream.props = {}`: properties to be passed to the stream
- *   - `rtp.receiving = <bool>`: initial receiving status, default true. Set false
- *     to report reception only after the first valid RTP packet. Set
- *     `node.always-process = true` in `stream.props` to receive before linking.
+ *
+ * The stream publishes `rtp.receiving` as reception status, not a configuration
+ * option. It starts false when `stream.may-pause` is true, otherwise true, and is
+ * updated on valid RTP reception and reception timeout.
  *
  * ## General options
  *
@@ -780,6 +785,21 @@ static void stream_destroy(void *d)
 	impl->stream = NULL;
 }
 
+static int reset_receiver(struct spa_loop *loop, bool async, uint32_t seq,
+		const void *data, size_t size, void *user_data)
+{
+	struct impl *impl = user_data;
+
+	if (!SPA_ATOMIC_CAS(impl->state, STATE_PROBE, STATE_STOPPING)) {
+		SPA_ATOMIC_CAS(impl->state, STATE_RECEIVING, STATE_PROBE);
+		return 0;
+	}
+
+	rtp_stream_reset_receiver(impl->stream);
+	SPA_ATOMIC_STORE(impl->state, STATE_IDLE);
+	return 1;
+}
+
 static void stream_props_changed(struct impl *impl, uint32_t id, const struct spa_pod *param)
 {
 	struct spa_pod_object *obj = (struct spa_pod_object *)param;
@@ -853,31 +873,46 @@ static const struct rtp_stream_events stream_events = {
 static void on_standby_timer_event(void *data)
 {
 	struct impl *impl = data;
+	int res;
 
 	pw_log_debug("standby timer event; state: %d standby: %d waiting: %d",
 			impl->state, impl->standby, impl->waiting);
 
-	if (SPA_ATOMIC_CAS(impl->state, STATE_PROBE, STATE_STOPPING)) {
-		if (!impl->standby) {
-			struct spa_dict_item item[1];
+	if (impl->may_pause) {
+		bool was_waiting = impl->waiting;
 
-			pw_log_info("timeout, standby RTP source");
-			impl->standby = true;
-			impl->waiting = true;
-
-			item[0] = SPA_DICT_ITEM_INIT("rtp.receiving", "false");
-			rtp_stream_update_properties(impl->stream, &SPA_DICT_INIT(item, 1));
-
-			if (impl->may_pause)
-				rtp_stream_set_active(impl->stream, false);
+		impl->waiting = true;
+		res = rtp_stream_run_in_data_loop(impl->stream, reset_receiver,
+				1, NULL, 0, impl);
+		if (res <= 0) {
+			impl->waiting = was_waiting;
+			if (res < 0)
+				pw_log_error("failed to reset RTP receiver: %s", spa_strerror(res));
+			goto finish;
 		}
-		//pw_impl_module_schedule_destroy(impl->module);
-		SPA_ATOMIC_STORE(impl->state, STATE_IDLE);
-	} else {
+	} else if (!SPA_ATOMIC_CAS(impl->state, STATE_PROBE, STATE_STOPPING)) {
 		pw_log_debug("timeout, keeping active RTP source");
 		SPA_ATOMIC_CAS(impl->state, STATE_RECEIVING, STATE_PROBE);
+		goto finish;
 	}
 
+	if (!impl->standby) {
+		struct spa_dict_item item[1];
+
+		pw_log_info("timeout, standby RTP source");
+		impl->standby = true;
+		impl->waiting = true;
+
+		item[0] = SPA_DICT_ITEM_INIT("rtp.receiving", "false");
+		rtp_stream_update_properties(impl->stream, &SPA_DICT_INIT(item, 1));
+
+		if (impl->may_pause)
+			rtp_stream_set_active(impl->stream, false);
+	}
+	if (!impl->may_pause)
+		SPA_ATOMIC_STORE(impl->state, STATE_IDLE);
+
+finish:
 	pw_timer_queue_add(impl->timer_queue, &impl->standby_timer,
 			&impl->standby_timer.timeout, impl->cleanup_interval * SPA_NSEC_PER_SEC,
 			on_standby_timer_event, impl);
@@ -1069,9 +1104,7 @@ int pipewire__module_init(struct pw_impl_module *module, const char *args)
 			"stream.may-pause", false);
 	impl->standby = false;
 	impl->waiting = true;
-	/* Preserve the default for existing users, but allow an explicit override. */
-	if (pw_properties_get(stream_props, "rtp.receiving") == NULL)
-		pw_properties_set(stream_props, "rtp.receiving", "true");
+	pw_properties_set(stream_props, "rtp.receiving", impl->may_pause ? "false" : "true");
 
 	impl->cleanup_interval = pw_properties_get_uint32(stream_props,
 			"cleanup.sec", DEFAULT_CLEANUP_SEC);
@@ -1127,6 +1160,8 @@ int pipewire__module_init(struct pw_impl_module *module, const char *args)
 	}
 
 	impl->mtu = rtp_stream_get_mtu(impl->stream);
+	if (impl->may_pause && (res = rtp_stream_start(impl->stream)) < 0)
+		goto out;
 
 	pw_impl_module_add_listener(module, &impl->module_listener, &module_events, impl);
 

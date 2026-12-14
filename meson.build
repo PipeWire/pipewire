@@ -605,6 +605,8 @@ if get_option('tests').allowed()
   cdata.set('HAVE_GSTACK', gstack.found())
 endif
 
+header_include_tests = []
+
 subdir('po')
 subdir('spa')
 subdir('src')

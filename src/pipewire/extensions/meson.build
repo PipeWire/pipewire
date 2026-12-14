@@ -20,3 +20,8 @@ install_headers(pipewire_ext_sm_headers,
 
 install_headers(pipewire_ext_headers,
   subdir : pipewire_headers_dir / 'extensions')
+
+header_include_tests += [
+  { 'prefix': 'pipewire/extensions', 'files': pipewire_ext_sm_headers, 'deps': pipewire_dep },
+  { 'prefix': 'pipewire/extensions', 'files': pipewire_ext_headers, 'deps': pipewire_dep },
+]

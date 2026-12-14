@@ -248,3 +248,5 @@ if build_avb_virtual
                  link_with: pwtest_lib)
   )
 endif
+
+subdir('headers')

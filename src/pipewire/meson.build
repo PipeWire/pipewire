@@ -138,4 +138,9 @@ pkgconfig.generate(libpipewire,
 
 meson.override_dependency('lib@0@'.format(pipewire_name), pipewire_dep)
 
+header_include_tests += [
+  { 'prefix': 'pipewire', 'files': pipewire_headers, 'deps': pipewire_dep },
+  { 'prefix': 'pipewire', 'files': [ 'private.h' ], 'deps': pipewire_dep, 'exts': [ 'c' ] },
+]
+
 subdir('extensions')

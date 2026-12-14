@@ -527,7 +527,7 @@ static int deinit_port(struct impl *this, enum spa_direction direction, uint32_t
 
 
 static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t index,
-		struct spa_pod **param, struct spa_pod_builder *b)
+		const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0 ... 1:
@@ -562,7 +562,7 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 }
 
 static int node_param_port_config(struct impl *this, uint32_t id, uint32_t index,
-		struct spa_pod **param, struct spa_pod_builder *b)
+		const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0 ... 1:
@@ -596,7 +596,7 @@ static int node_param_port_config(struct impl *this, uint32_t id, uint32_t index
 }
 
 static int node_param_prop_info(struct impl *this, uint32_t id, uint32_t index,
-		struct spa_pod **param, struct spa_pod_builder *b)
+		const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	struct props *p = &this->props;
 	struct spa_pod_frame f[2];
@@ -917,7 +917,7 @@ static int node_param_prop_info(struct impl *this, uint32_t id, uint32_t index,
 }
 
 static int node_param_props(struct impl *this, uint32_t id, uint32_t index,
-		struct spa_pod **param, struct spa_pod_builder *b)
+		const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	struct props *p = &this->props;
 	struct spa_pod_frame f[2];
@@ -1044,7 +1044,7 @@ static int impl_node_enum_params(void *object, int seq,
 				 const struct spa_pod *filter)
 {
 	struct impl *this = object;
-	struct spa_pod *param;
+	const struct spa_pod *param;
 	struct spa_pod_dynamic_builder b;
 	uint8_t buffer[4096];
 	struct spa_result_node_params result;
@@ -2933,7 +2933,7 @@ impl_node_remove_port(void *object, enum spa_direction direction, uint32_t port_
 }
 
 static int port_param_enum_formats_dsp(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0:
@@ -2950,7 +2950,7 @@ static int port_param_enum_formats_dsp(struct impl *impl, struct port *port, uin
 }
 
 static int port_param_enum_formats_control(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0:
@@ -2966,7 +2966,7 @@ static int port_param_enum_formats_control(struct impl *impl, struct port *port,
 }
 
 static int port_param_enum_formats_iec958(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	struct spa_pod_frame f[1];
 	uint32_t rate = impl->iec958_rate ? impl->iec958_rate :
@@ -2996,7 +2996,7 @@ static int port_param_enum_formats_iec958(struct impl *impl, struct port *port, 
 }
 
 static int port_param_enum_formats_audio(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	struct spa_pod_frame f[1];
 	uint32_t rate = impl->io_position ?
@@ -3055,7 +3055,7 @@ static int port_param_enum_formats_audio(struct impl *impl, struct port *port, u
 }
 
 static int port_param_enum_formats(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	if (port->is_dsp) {
 		return port_param_enum_formats_dsp(impl, port, id, index, param, b);
@@ -3069,7 +3069,7 @@ static int port_param_enum_formats(struct impl *impl, struct port *port, uint32_
 }
 
 static int port_param_format(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	if (!port->have_format)
 		return -EIO;
@@ -3090,7 +3090,7 @@ static int port_param_format(struct impl *impl, struct port *port, uint32_t id,
 }
 
 static int port_param_buffers(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	uint32_t size;
 
@@ -3140,7 +3140,7 @@ static int port_param_buffers(struct impl *impl, struct port *port, uint32_t id,
 }
 
 static int port_param_meta(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0:
@@ -3155,7 +3155,7 @@ static int port_param_meta(struct impl *impl, struct port *port, uint32_t id,
 	return 1;
 }
 static int port_param_io(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0:
@@ -3171,7 +3171,7 @@ static int port_param_io(struct impl *impl, struct port *port, uint32_t id,
 }
 
 static int port_param_latency(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0 ... 1:
@@ -3184,7 +3184,7 @@ static int port_param_latency(struct impl *impl, struct port *port, uint32_t id,
 }
 
 static int port_param_tag(struct impl *impl, struct port *port, uint32_t id,
-		uint32_t index, struct spa_pod **param, struct spa_pod_builder *b)
+		uint32_t index, const struct spa_pod **param, struct spa_pod_builder *b)
 {
 	switch (index) {
 	case 0 ... 1:
@@ -3206,7 +3206,7 @@ impl_node_port_enum_params(void *object, int seq,
 {
 	struct impl *this = object;
 	struct port *port;
-	struct spa_pod *param;
+	const struct spa_pod *param;
 	struct spa_pod_builder b = { 0 };
 	uint8_t buffer[4096];
 	struct spa_result_node_params result;

@@ -1931,7 +1931,7 @@ static void graph_props_changed(void *object, enum spa_direction direction)
 	const struct spa_pod *params[1];
 
 	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 4096);
-	spa_filter_graph_get_props(graph, &b.b, (struct spa_pod **)&params[0]);
+	spa_filter_graph_get_props(graph, &b.b, &params[0]);
 
 	if (impl->capture)
 		pw_stream_update_params(impl->capture, params, 1);

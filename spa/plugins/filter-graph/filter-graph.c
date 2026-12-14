@@ -477,7 +477,7 @@ static void port_get_name(struct port *port, char *name, size_t size)
 }
 
 static int impl_enum_prop_info(void *object, uint32_t idx, struct spa_pod_builder *b,
-		struct spa_pod **param)
+		const struct spa_pod **param)
 {
 	struct impl *impl = object;
 	struct graph *graph = &impl->graph;
@@ -552,7 +552,7 @@ static int impl_enum_prop_info(void *object, uint32_t idx, struct spa_pod_builde
 	return 1;
 }
 
-static int impl_get_props(void *object, struct spa_pod_builder *b, struct spa_pod **props)
+static int impl_get_props(void *object, struct spa_pod_builder *b, const struct spa_pod **props)
 {
 	struct impl *impl = object;
 	struct graph *graph = &impl->graph;

@@ -1123,6 +1123,7 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
 			if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
 				// TODO: We should manage the missing transport
 			} else {
+				rfcomm->codec = HFP_AUDIO_CODEC_CVSD;
 				spa_bt_device_connect_profile(rfcomm->device, rfcomm->profile);
 				rfcomm_emit_volume_changed(rfcomm, -1, SPA_BT_VOLUME_INVALID);
 			}
@@ -3242,6 +3243,7 @@ static void codec_switch_timer_event(struct spa_source *source)
 				spa_bt_device_connect_profile(rfcomm->device, rfcomm->profile);
 			}
 		}
+		rfcomm->codec = HFP_AUDIO_CODEC_CVSD;
 		rfcomm_send_reply(rfcomm, "+BCS: 1");
 		return;
 	default:

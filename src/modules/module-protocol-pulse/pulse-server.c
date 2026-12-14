@@ -2108,7 +2108,7 @@ static int do_create_record_stream(struct client *client, uint32_t command, uint
 		dont_inhibit_auto_suspend = false;
 		source_index = direct_on_input_idx;
 	} else if (source_name != NULL) {
-		if ((id = atoi(source_name)) != 0)
+		if (spa_atou32(source_name, &id, 0) && id != 0)
 			source_index = id;
 	}
 	if (source_index != SPA_ID_INVALID && source_index != 0) {

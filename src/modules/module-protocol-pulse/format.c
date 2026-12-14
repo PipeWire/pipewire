@@ -545,7 +545,7 @@ int format_parse_param(const struct spa_pod *param, bool collect,
 		struct spa_audio_info_iec958 iec;
 
 		if (collect)
-			break;
+			return -ENOTSUP;
 
 		if (spa_format_audio_iec958_parse(param, &iec) < 0)
 			return -ENOTSUP;

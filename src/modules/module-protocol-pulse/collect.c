@@ -285,6 +285,9 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 		case SPA_PARAM_PortConfig:
 		{
 			const struct spa_pod *format = NULL, *iformat = NULL;
+			struct sample_spec ss = dev_info->ss;
+			struct channel_map map = dev_info->map;
+
 			if (spa_pod_parse_object(p->param,
 				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
 				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
@@ -297,11 +300,14 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 			    (format == NULL && iformat == NULL))
 				continue;
 			if (iformat == NULL ||
-			    format_parse_param(iformat, true, &dev_info->ss, &dev_info->map,
-					NULL, NULL) < 0)
-				format_parse_param(format, true, &dev_info->ss, &dev_info->map,
-					NULL, NULL);
-
+			    format_parse_param(iformat, true, &ss, &map, NULL, NULL) < 0)
+				format_parse_param(format, true, &ss, &map, NULL, NULL);
+			if (sample_spec_valid(&ss) && channel_map_valid(&map)) {
+				dev_info->ss = ss;
+				dev_info->map = map;
+				if (dev_info->ss.channels != dev_info->map.channels)
+					dev_info->ss.channels = dev_info->map.channels;
+			}
 			break;
 		}
 		case SPA_PARAM_Props:
@@ -314,18 +320,22 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 			if (group != NULL && !spa_streq(group, &device->u.stream.group[13]))
 				continue;
 			if (!dev_info->have_volume) {
-				volume_parse_param(p->param, &dev_info->volume_info, monitor);
-				dev_info->have_volume = true;
+				struct volume_info volume_info = dev_info->volume_info;
+				if (volume_parse_param(p->param, &volume_info, monitor) >= 0 &&
+				    volume_valid(&volume_info.volume)) {
+					dev_info->volume_info = volume_info;
+					dev_info->have_volume = true;
+				}
 			}
 			dev_info->have_iec958codecs = spa_pod_find_prop(p->param,
 					NULL, SPA_PROP_iec958Codecs) != NULL;
 			break;
 		}
 	}
-	if (dev_info->ss.channels != dev_info->map.channels)
-		dev_info->ss.channels = dev_info->map.channels;
-	if (dev_info->volume_info.volume.channels != dev_info->map.channels)
-		dev_info->volume_info.volume.channels = dev_info->map.channels;
+	if (channel_map_valid(&dev_info->map)) {
+		if (dev_info->volume_info.volume.channels != dev_info->map.channels)
+			dev_info->volume_info.volume.channels = dev_info->map.channels;
+	}
 }
 
 static void get_info(struct pw_manager_object *o, enum pw_direction *dir, bool *stream)

@@ -819,23 +819,21 @@ static uint32_t format_info_get_format(const struct format_info *info)
 	return SPA_AUDIO_FORMAT_UNKNOWN;
 }
 
-static int format_info_get_rate(const struct format_info *info)
+static uint32_t format_info_get_u32(const struct format_info *info, const char *key, uint32_t def)
 {
 	const char *str, *val;
 	struct spa_json it[2];
 	int len, v;
 
-	if ((str = pw_properties_get(info->props, "format.rate")) == NULL)
-		return -ENOENT;
+	if ((str = pw_properties_get(info->props, key)) == NULL)
+		return def;
 
 	if ((len = spa_json_begin(&it[0], str, strlen(str), &val)) <= 0)
-		return -EINVAL;
-	if (spa_json_is_int(val, len)) {
-		if (spa_json_parse_int(val, len, &v) <= 0)
-			return -EINVAL;
+		return def;
+	if (spa_json_is_int(val, len) &&
+	    spa_json_parse_int(val, len, &v) > 0 && v >= 0)
 		return v;
-	}
-	return -ENOTSUP;
+	return def;
 }
 
 int format_info_to_spec(const struct format_info *info, struct sample_spec *ss,
@@ -843,8 +841,8 @@ int format_info_to_spec(const struct format_info *info, struct sample_spec *ss,
 {
 	const char *str, *val;
 	struct spa_json it[2];
-	float f;
-	int res, len;
+	int len;
+	uint32_t v;
 
 	spa_zero(*ss);
 	spa_zero(*map);
@@ -857,25 +855,15 @@ int format_info_to_spec(const struct format_info *info, struct sample_spec *ss,
 	if ((ss->format = format_info_get_format(info)) == SPA_AUDIO_FORMAT_UNKNOWN)
 		return -ENOTSUP;
 
-	if ((res = format_info_get_rate(info)) < 0)
-		return res;
-	ss->rate = res;
+	v = format_info_get_u32(info, "format.rate", 0);
+	if (v == 0 || v > RATE_MAX)
+		return -ENOTSUP;
+	ss->rate = v;
 
-	if ((str = pw_properties_get(info->props, "format.channels")) == NULL)
-		return -ENOENT;
-
-	if ((len = spa_json_begin(&it[0], str, strlen(str), &val)) <= 0)
-		return -EINVAL;
-	if (spa_json_is_float(val, len)) {
-		if (spa_json_parse_float(val, len, &f) <= 0)
-			return -EINVAL;
-		ss->channels = (uint8_t)f;
-	} else if (spa_json_is_array(val, len)) {
+	v = format_info_get_u32(info, "format.channels", 0);
+	if (v == 0 || v > CHANNELS_MAX)
 		return -ENOTSUP;
-	} else if (spa_json_is_object(val, len)) {
-		return -ENOTSUP;
-	} else
-		return -ENOTSUP;
+	ss->channels = (uint8_t)v;
 
 	if ((str = pw_properties_get(info->props, "format.channel_map")) != NULL) {
 		if ((len = spa_json_begin(&it[0], str, strlen(str), &val)) <= 0)
@@ -920,21 +908,22 @@ const struct spa_pod *format_info_build_param(struct spa_pod_builder *b, uint32_
 	{
 		struct spa_audio_info_iec958 i = { 0 };
 		i.codec = format_encoding2id(info->encoding);
-		if ((res = format_info_get_rate(info)) <= 0) {
-			errno = -res;
+		i.rate = format_info_get_u32(info, "format.rate", 0);
+		if (i.rate == 0 || i.rate > RATE_MAX) {
+			errno = EINVAL;
 			return NULL;
 		}
 		switch (info->encoding) {
 		case ENCODING_EAC3_IEC61937:
 			/* EAC3 has 3 rates, 32, 44.1 and 48KHz. The IEC61937
 			 * carrier for EAC3 runs at 4x the stream rate. */
-			if (res <= 48000)
-				res *= 4;
+			if (i.rate <= 48000)
+				i.rate *= 4;
 			break;
 		default:
 			break;
 		}
-		*rate = i.rate = res;
+		*rate = i.rate;
 		param = spa_format_audio_iec958_build(b, id, &i);
 		break;
 	}

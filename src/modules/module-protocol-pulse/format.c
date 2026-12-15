@@ -699,6 +699,8 @@ static int add_int(struct format_info *info, const char *k, const struct spa_pod
 		pw_properties_setf(info->props, k, "%d", values[0]);
 		break;
 	case SPA_CHOICE_Range:
+		if (n_values < 3)
+			return -EINVAL;
 		pw_properties_setf(info->props, k, "{ \"min\": %d, \"max\": %d }",
 				values[1], values[2]);
 		break;

@@ -673,7 +673,7 @@ int format_info_from_spec(struct format_info *info, const struct sample_spec *ss
 	return 0;
 }
 
-static int add_int(struct format_info *info, const char *k, struct spa_pod *param,
+static int add_int(struct format_info *info, const char *k, const struct spa_pod *param,
 		uint32_t key)
 {
 	const struct spa_pod_prop *prop;
@@ -728,7 +728,7 @@ static int add_int(struct format_info *info, const char *k, struct spa_pod *para
 	return 0;
 }
 
-static int format_info_pcm_from_param(struct format_info *info, struct spa_pod *param, uint32_t index)
+static int format_info_pcm_from_param(struct format_info *info, const struct spa_pod *param, uint32_t index)
 {
 	if (index > 0)
 		return -ENOENT;
@@ -738,7 +738,7 @@ static int format_info_pcm_from_param(struct format_info *info, struct spa_pod *
 	return 0;
 }
 
-static int format_info_iec958_from_param(struct format_info *info, struct spa_pod *param, uint32_t index)
+static int format_info_iec958_from_param(struct format_info *info, const struct spa_pod *param, uint32_t index)
 {
 	const struct spa_pod_prop *prop;
 	struct spa_pod *val;
@@ -775,7 +775,7 @@ static int format_info_iec958_from_param(struct format_info *info, struct spa_po
 	return add_int(info, "format.rate", param, SPA_FORMAT_AUDIO_rate);
 }
 
-int format_info_from_param(struct format_info *info, struct spa_pod *param, uint32_t index)
+int format_info_from_param(struct format_info *info, const struct spa_pod *param, uint32_t index)
 {
 	uint32_t media_type, media_subtype;
 	int res;

@@ -299,9 +299,9 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 			if ((group != NULL && !spa_streq(group, &device->u.stream.group[13])) ||
 			    (format == NULL && iformat == NULL))
 				continue;
-			if (iformat == NULL ||
-			    format_parse_param(iformat, true, &ss, &map, NULL, NULL) < 0)
-				format_parse_param(format, true, &ss, &map, NULL, NULL);
+			if (format == NULL ||
+			    format_parse_param(format, true, &ss, &map, NULL, NULL) < 0)
+				format_parse_param(iformat, true, &ss, &map, NULL, NULL);
 			if (sample_spec_valid(&ss) && channel_map_valid(&map)) {
 				dev_info->ss = ss;
 				dev_info->map = map;

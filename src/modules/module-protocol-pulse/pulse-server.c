@@ -3862,13 +3862,27 @@ static int fill_sink_info(struct client *client, struct message *m,
 
 		spa_list_for_each(p, param_list, link) {
 			uint32_t index = 0;
+			const struct spa_pod *format = NULL, *iformat = NULL;
+			const char *group = NULL;
 
-			if (p->id != SPA_PARAM_EnumFormat)
+			if (p->id != SPA_PARAM_EnumPortConfig)
 				continue;
+
+			if (spa_pod_parse_object(p->param,
+				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
+				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
+				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&iformat),
+				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0)
+					continue;
+			if ((group != NULL && !spa_streq(group, &o->u.stream.group[13])) ||
+			    (format == NULL && iformat == NULL))
+				continue;
+			if (format == NULL)
+				format = iformat;
 
 			while (n_info < SPA_N_ELEMENTS(info)) {
 				spa_zero(info[n_info]);
-				if (format_info_from_param(&info[n_info], p->param, index++) < 0)
+				if (format_info_from_param(&info[n_info], format, index++) < 0)
 					break;
 				if (info[n_info].encoding == ENCODING_ANY ||
 				    (info[n_info].encoding == ENCODING_PCM && info[n_info].props != NULL)) {

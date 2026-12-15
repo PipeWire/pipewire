@@ -51,6 +51,7 @@ SPA_LOG_TOPIC_DEFINE_STATIC(log_topic, "spa.bluez5.native");
 
 #define HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC 5000
 #define HFP_CODEC_SWITCH_TIMEOUT_MSEC 20000
+#define HFP_AG_HF_INDICATORS_TIMEOUT_MSEC 5000
 
 #define INTERNATIONAL_NUMBER 145
 #define NATIONAL_NUMBER 129
@@ -65,7 +66,8 @@ SPA_LOG_TOPIC_DEFINE_STATIC(log_topic, "spa.bluez5.native");
 enum {
 	HFP_AG_INITIAL_CODEC_SETUP_NONE = 0,
 	HFP_AG_INITIAL_CODEC_SETUP_SEND,
-	HFP_AG_INITIAL_CODEC_SETUP_WAIT
+	HFP_AG_INITIAL_CODEC_SETUP_WAIT,
+	HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS
 };
 
 #define CIND_INDICATORS "(\"service\",(0-1)),(\"call\",(0-1)),(\"callsetup\",(0-3)),(\"callheld\",(0-2)),(\"signal\",(0-5)),(\"roam\",(0-1)),(\"battchg\",(0-5))"
@@ -217,6 +219,7 @@ struct rfcomm {
 	struct spa_list available_codec_list;
 	struct spa_list supported_codec_list;
 	unsigned int slc_configured:1;
+	unsigned int hfp_ag_bind_pending:1;
 	unsigned int codec_negotiation_supported:1;
 	unsigned int hfp_ag_switching_codec:1;
 	unsigned int hfp_ag_initial_codec_setup:2;
@@ -1006,6 +1009,44 @@ static void rfcomm_hfp_ag_set_cind(struct rfcomm *rfcomm, bool call_active)
 	rfcomm_send_reply(rfcomm, "+CIEV: 2,%d", rfcomm->cind_call_active);
 }
 
+static void rfcomm_hfp_ag_initial_codec_setup(struct rfcomm *rfcomm)
+{
+	struct impl *backend = rfcomm->backend;
+	const struct media_codec *best_codec = codec_list_best(backend, &rfcomm->supported_codec_list);
+
+	/* switch to better codec by sending unsolicited +BCS message */
+	if (rfcomm->codec_negotiation_supported && best_codec &&
+			best_codec->id != SPA_BLUETOOTH_AUDIO_CODEC_CVSD) {
+		/* Select the codec after negotiated HF indicators are initialized. */
+		if (rfcomm->hfp_ag_bind_pending) {
+			if (codec_switch_start_timer(rfcomm, HFP_AG_HF_INDICATORS_TIMEOUT_MSEC) >= 0) {
+				rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS;
+				return;
+			}
+			spa_log_warn(backend->log, "Cannot wait for HF indicators, starting codec selection");
+			rfcomm->hfp_ag_bind_pending = false;
+		}
+
+		spa_log_debug(backend->log, "RFCOMM initial codec setup");
+		rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_SEND;
+		if (codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC) < 0)
+			spa_log_warn(backend->log, "Cannot start initial codec timer, continuing without timeout");
+		rfcomm_send_reply(rfcomm, "+BCS: %u", best_codec->codec_id);
+	} else {
+		if (rfcomm->hfp_ag_initial_codec_setup == HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS) {
+			codec_switch_stop_timer(rfcomm);
+			rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_NONE;
+		}
+		if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
+			// TODO: We should manage the missing transport
+		} else {
+			rfcomm->codec = HFP_AUDIO_CODEC_CVSD;
+			spa_bt_device_connect_profile(rfcomm->device, rfcomm->profile);
+			rfcomm_emit_volume_changed(rfcomm, -1, SPA_BT_VOLUME_INVALID);
+		}
+	}
+}
+
 static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
 {
 	struct impl *backend = rfcomm->backend;
@@ -1058,6 +1099,7 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
 		/* send reply to HF with the features supported by Audio Gateway (=computer) */
 		ag_features |= mm_supported_features();
 		ag_features |= SPA_BT_HFP_AG_FEATURE_HF_INDICATORS | SPA_BT_HFP_AG_FEATURE_ESCO_S4;
+		rfcomm->hfp_ag_bind_pending = !!(features & SPA_BT_HFP_HF_FEATURE_HF_INDICATORS);
 		rfcomm_send_reply(rfcomm, "+BRSF: %u", ag_features);
 		rfcomm_send_reply(rfcomm, "OK");
 	} else if (spa_strstartswith(buf, "AT+BAC=")) {
@@ -1100,7 +1142,6 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
 		                  backend->modem.network_is_roaming, backend->battery_level);
 		rfcomm_send_reply(rfcomm, "OK");
 	} else if (spa_strstartswith(buf, "AT+CMER")) {
-		const struct media_codec *best_codec = codec_list_best(backend, &rfcomm->supported_codec_list);
 		int mode, keyp, disp, ind;
 
 		rfcomm->slc_configured = true;
@@ -1112,23 +1153,8 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
 		else
 			rfcomm->cind_call_notify = false;
 
-		/* switch to better codec by sending unsolicited +BCS message */
-		if (rfcomm->codec_negotiation_supported && best_codec &&
-				best_codec->id != SPA_BLUETOOTH_AUDIO_CODEC_CVSD) {
-			spa_log_debug(backend->log, "RFCOMM initial codec setup");
-			rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_SEND;
-			if (codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC) < 0)
-				spa_log_warn(backend->log, "Cannot start initial codec timer, continuing without timeout");
-			rfcomm_send_reply(rfcomm, "+BCS: %u", best_codec->codec_id);
-		} else {
-			if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
-				// TODO: We should manage the missing transport
-			} else {
-				rfcomm->codec = HFP_AUDIO_CODEC_CVSD;
-				spa_bt_device_connect_profile(rfcomm->device, rfcomm->profile);
-				rfcomm_emit_volume_changed(rfcomm, -1, SPA_BT_VOLUME_INVALID);
-			}
-		}
+		if (rfcomm->hfp_ag_initial_codec_setup != HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS)
+			rfcomm_hfp_ag_initial_codec_setup(rfcomm);
 	} else if (spa_streq(buf, "")) {
 		/* No commands, reply OK (ITU-T Rec. V.250 Sec. 5.2.1 & 5.6) */
 		rfcomm_send_reply(rfcomm, "OK");
@@ -1326,6 +1352,9 @@ next_indicator:
 		rfcomm_send_reply(rfcomm, "+BIND: 1,0");
 		rfcomm_send_reply(rfcomm, "+BIND: 2,1");
 		rfcomm_send_reply(rfcomm, "OK");
+		rfcomm->hfp_ag_bind_pending = false;
+		if (rfcomm->hfp_ag_initial_codec_setup == HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS)
+			rfcomm_hfp_ag_initial_codec_setup(rfcomm);
 	} else if (spa_strstartswith(buf, "AT+BIND=")) {
 		// BIND=... should return a comma separated list of indicators and
 		// 2 should be among the other numbers telling that battery charge
@@ -3230,6 +3259,14 @@ static void codec_switch_timer_event(struct spa_source *source)
 	spa_log_debug(backend->log, "rfcomm %p: codec switch timeout", rfcomm);
 
 	switch (rfcomm->hfp_ag_initial_codec_setup) {
+#ifdef HAVE_BLUEZ_5_BACKEND_HFP_NATIVE
+	case HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS:
+		/* Fall back to the original codec selection if BIND never completes. */
+		spa_log_warn(backend->log, "HF indicator wait timed out, starting codec selection");
+		rfcomm->hfp_ag_bind_pending = false;
+		rfcomm_hfp_ag_initial_codec_setup(rfcomm);
+		return;
+#endif
 	case HFP_AG_INITIAL_CODEC_SETUP_SEND:
 		/* Retry codec selection */
 		best_codec = codec_list_best(backend, &rfcomm->supported_codec_list);
@@ -3314,6 +3351,9 @@ static int backend_native_ensure_codec(void *data, struct spa_bt_device *device,
 
 	if (!rfcomm->codec_negotiation_supported)
 		return -ENOTSUP;
+
+	if (rfcomm->hfp_ag_initial_codec_setup == HFP_AG_INITIAL_CODEC_SETUP_WAIT_HF_INDICATORS)
+		return -EBUSY;
 
 	if (rfcomm->codec == codec) {
 		spa_bt_device_emit_codec_switched(device, 0);

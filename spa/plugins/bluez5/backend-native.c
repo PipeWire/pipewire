@@ -1117,8 +1117,9 @@ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
 				best_codec->id != SPA_BLUETOOTH_AUDIO_CODEC_CVSD) {
 			spa_log_debug(backend->log, "RFCOMM initial codec setup");
 			rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_SEND;
+			if (codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC) < 0)
+				spa_log_warn(backend->log, "Cannot start initial codec timer, continuing without timeout");
 			rfcomm_send_reply(rfcomm, "+BCS: %u", best_codec->codec_id);
-			codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC);
 		} else {
 			if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
 				// TODO: We should manage the missing transport
@@ -3216,9 +3217,13 @@ static void codec_switch_timer_event(struct spa_source *source)
 	struct impl *backend = rfcomm->backend;
 	const struct media_codec *best_codec;
 	uint64_t exp;
+	int res;
 
-	if (spa_system_timerfd_read(backend->main_system, source->fd, &exp) < 0)
-		spa_log_warn(backend->log, "error reading timerfd: %s", strerror(errno));
+	if ((res = spa_system_timerfd_read(backend->main_system, source->fd, &exp)) < 0) {
+		if (res != -EAGAIN)
+			spa_log_warn(backend->log, "error reading timerfd: %s", strerror(-res));
+		return;
+	}
 
 	codec_switch_stop_timer(rfcomm);
 
@@ -3270,17 +3275,23 @@ static int codec_switch_start_timer(struct rfcomm *rfcomm, int timeout_msec)
 		if (res < 0)
 			return res;
 		rfcomm->timer.fd  = res;
-		rfcomm->timer.data = rfcomm;
 		rfcomm->timer.func = codec_switch_timer_event;
 		rfcomm->timer.mask = SPA_IO_IN;
 		rfcomm->timer.rmask = 0;
-		spa_loop_add_source(backend->main_loop, &rfcomm->timer);
+		if ((res = spa_loop_add_source(backend->main_loop, &rfcomm->timer)) < 0) {
+			spa_system_close(backend->main_system, rfcomm->timer.fd);
+			return res;
+		}
+		rfcomm->timer.data = rfcomm;
 	}
 	ts.it_value.tv_sec = timeout_msec / SPA_MSEC_PER_SEC;
 	ts.it_value.tv_nsec = (timeout_msec % SPA_MSEC_PER_SEC) * SPA_NSEC_PER_MSEC;
 	ts.it_interval.tv_sec = 0;
 	ts.it_interval.tv_nsec = 0;
-	spa_system_timerfd_settime(backend->main_system, rfcomm->timer.fd, 0, &ts, NULL);
+	if ((res = spa_system_timerfd_settime(backend->main_system, rfcomm->timer.fd, 0, &ts, NULL)) < 0) {
+		codec_switch_stop_timer(rfcomm);
+		return res;
+	}
 	return 0;
 }
 

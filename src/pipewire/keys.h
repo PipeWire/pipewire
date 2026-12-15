@@ -413,6 +413,9 @@ extern "C" {
 
 #define PW_KEY_TARGET_OBJECT		"target.object"		/**< a target object to link to. This can be
 								  * and object name or object.serial */
+#define PW_KEY_TARGET_STREAM		"target.stream"		/**< a target stream to link to. The value is
+								  *  a JSON object with target.object and
+								  *  target.stream to link to */
 
 #ifndef PW_REMOVE_DEPRECATED
 # ifdef PW_ENABLE_DEPRECATED

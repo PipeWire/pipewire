@@ -1629,6 +1629,7 @@ static int do_create_playback_stream(struct client *client, uint32_t command, ui
 	uint8_t buffer[4096];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 	struct pw_manager_object *o;
+	spa_autofree char *target_object = NULL;
 
 	props = pw_properties_new(NULL, NULL);
 	if (props == NULL)
@@ -1821,15 +1822,31 @@ static int do_create_playback_stream(struct client *client, uint32_t command, ui
 
 	if (sink_name != NULL) {
 		if (o != NULL)
-			sink_name = pw_properties_get(o->props,
-					PW_KEY_NODE_NAME);
-		pw_properties_set(props,
-				PW_KEY_TARGET_OBJECT, sink_name);
+			sink_name = pw_properties_get(o->props, PW_KEY_NODE_NAME);
+		target_object = strdup(sink_name);
 	} else if (sink_index != SPA_ID_INVALID && sink_index != 0) {
-		pw_properties_setf(props,
-				PW_KEY_TARGET_OBJECT, "%u", sink_index);
+		target_object = spa_aprintf("%u", sink_index);
 	}
+	if (target_object) {
+		if (o != NULL && o->u.stream.group[0]) {
+			struct spa_json_builder b;
+			spa_autofree char *ptr = NULL;
+			size_t size;
 
+			if ((res = spa_json_builder_memstream(&b, &ptr, &size, 0)) < 0)
+				goto error;
+			spa_json_builder_array_push(&b, "{");
+			spa_json_builder_object_string(&b, PW_KEY_TARGET_OBJECT, target_object);
+			spa_json_builder_object_string(&b, PW_KEY_TARGET_STREAM, &o->u.stream.group[13]);
+			spa_json_builder_pop(&b, "}");
+			if ((res = spa_json_builder_close(&b)) < 0)
+				goto error;
+
+			pw_properties_set(props, PW_KEY_TARGET_STREAM, ptr);
+		} else {
+			pw_properties_set(props, PW_KEY_TARGET_OBJECT, target_object);
+		}
+	}
 	if (dont_inhibit_auto_suspend)
 		pw_properties_set(props, PW_KEY_NODE_PASSIVE, "true");
 
@@ -1914,11 +1931,12 @@ static int do_create_record_stream(struct client *client, uint32_t command, uint
 	struct pw_properties *props = NULL;
 	uint8_t n_formats = 0;
 	struct stream *stream = NULL;
-	uint32_t n_params = 0, n_valid_formats = 0, flags, id, ss_rate = 0, rate = 0;
+	uint32_t n_params = 0, n_valid_formats = 0, flags, ss_rate = 0, rate = 0;
 	const struct spa_pod *params[MAX_FORMATS];
 	uint8_t buffer[4096];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 	struct pw_manager_object *o;
+	spa_autofree char *target_object = NULL;
 
 	props = pw_properties_new(NULL, NULL);
 	if (props == NULL)
@@ -2107,24 +2125,36 @@ static int do_create_record_stream(struct client *client, uint32_t command, uint
 	if (direct_on_input_idx != SPA_ID_INVALID) {
 		dont_inhibit_auto_suspend = false;
 		source_index = direct_on_input_idx;
-	} else if (source_name != NULL) {
-		if (spa_atou32(source_name, &id, 0) && id != 0)
-			source_index = id;
+		source_name = NULL;
 	}
-	if (source_index != SPA_ID_INVALID && source_index != 0) {
-		pw_properties_setf(props,
-				PW_KEY_TARGET_OBJECT, "%u", source_index);
-	} else if (source_name != NULL) {
+	if (source_name != NULL) {
 		if (o != NULL)
-			source_name = pw_properties_get(o->props,
-					PW_KEY_NODE_NAME);
-		if (spa_strendswith(source_name, ".monitor")) {
-			pw_properties_setf(props,
-					PW_KEY_TARGET_OBJECT,
-					"%.*s", (int)strlen(source_name)-8, source_name);
+			source_name = pw_properties_get(o->props, PW_KEY_NODE_NAME);
+		if (spa_strendswith(source_name, ".monitor"))
+			target_object = spa_aprintf("%.*s", (int)strlen(source_name)-8, source_name);
+		else
+			target_object = strdup(source_name);
+	} else if (source_index != SPA_ID_INVALID && source_index != 0) {
+		target_object = spa_aprintf("%u", source_index);
+	}
+	if (target_object) {
+		if (o != NULL && o->u.stream.group[0]) {
+			struct spa_json_builder b;
+			spa_autofree char *ptr = NULL;
+			size_t size;
+
+			if ((res = spa_json_builder_memstream(&b, &ptr, &size, 0)) < 0)
+				goto error;
+			spa_json_builder_array_push(&b, "{");
+			spa_json_builder_object_string(&b, PW_KEY_TARGET_OBJECT, target_object);
+			spa_json_builder_object_string(&b, PW_KEY_TARGET_STREAM, &o->u.stream.group[13]);
+			spa_json_builder_pop(&b, "}");
+			if ((res = spa_json_builder_close(&b)) < 0)
+				goto error;
+
+			pw_properties_set(props, PW_KEY_TARGET_STREAM, ptr);
 		} else {
-			pw_properties_set(props,
-					PW_KEY_TARGET_OBJECT, source_name);
+			pw_properties_set(props, PW_KEY_TARGET_OBJECT, target_object);
 		}
 	}
 	if (o != NULL && o->u.stream.monitor)
@@ -4930,7 +4960,7 @@ static int do_move_stream(struct client *client, uint32_t command, uint32_t tag,
 		spa_autofree char *ptr = NULL;
 		size_t size;
 
-		snprintf(key, sizeof(key), "target.stream.%s", &o->u.stream.group[13]);
+		snprintf(key, sizeof(key), METADATA_TARGET_STREAM".%s", &o->u.stream.group[13]);
 
 		if ((res = spa_json_builder_memstream(&b, &ptr, &size, 0)) < 0)
 			return res;
@@ -4946,11 +4976,12 @@ static int do_move_stream(struct client *client, uint32_t command, uint32_t tag,
 				o->id, key,
 				SPA_TYPE_INFO_BASE"String:JSON", "%s", ptr)) < 0)
 			return res;
+	} else {
+		if ((res = pw_manager_set_metadata(manager, client->metadata_default,
+				o->id, METADATA_TARGET_OBJECT,
+				SPA_TYPE_INFO_BASE"Id", "%"PRIi64, target_serial)) < 0)
+			return res;
 	}
-	if ((res = pw_manager_set_metadata(manager, client->metadata_default,
-			o->id, METADATA_TARGET_OBJECT,
-			SPA_TYPE_INFO_BASE"Id", "%"PRIi64, target_serial)) < 0)
-		return res;
 
 	name = pw_properties_get(o->props, PW_KEY_NODE_NAME);
 	pw_log_debug("[%s] %s done tag:%u index:%u name:%s target:%d target-serial:%"PRIi64, client->name,

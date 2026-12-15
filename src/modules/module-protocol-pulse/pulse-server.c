@@ -798,10 +798,15 @@ static int reply_create_record_stream(struct stream *stream, struct pw_manager_o
 
 static int reply_create_stream(struct stream *stream, struct pw_manager_object *peer)
 {
+	int res;
+
 	stream->peer_index = peer->index;
-	return stream->direction == PW_DIRECTION_OUTPUT ?
+	res = stream->direction == PW_DIRECTION_OUTPUT ?
 			reply_create_playback_stream(stream, peer) :
 			reply_create_record_stream(stream, peer);
+	if (res < 0)
+		pw_stream_set_error(stream->stream, res, "failed to create stream");
+	return res;
 }
 
 static void manager_added(void *data, struct pw_manager_object *o)
@@ -1864,14 +1869,15 @@ static int do_create_playback_stream(struct client *client, uint32_t command, ui
 			&stream->stream_listener,
 			&stream_events, stream);
 
-	pw_stream_connect(stream->stream,
+	if ((res = pw_stream_connect(stream->stream,
 			PW_DIRECTION_OUTPUT,
 			SPA_ID_INVALID,
 			flags |
 			PW_STREAM_FLAG_AUTOCONNECT |
 			PW_STREAM_FLAG_RT_PROCESS |
 			PW_STREAM_FLAG_MAP_BUFFERS,
-			params, n_params);
+			params, n_params)) < 0)
+		goto error;
 
 	stream_update_tag_param(stream);
 
@@ -2171,14 +2177,15 @@ static int do_create_record_stream(struct client *client, uint32_t command, uint
 			&stream->stream_listener,
 			&stream_events, stream);
 
-	pw_stream_connect(stream->stream,
+	if ((res = pw_stream_connect(stream->stream,
 			PW_DIRECTION_INPUT,
 			SPA_ID_INVALID,
 			flags |
 			PW_STREAM_FLAG_AUTOCONNECT |
 			PW_STREAM_FLAG_RT_PROCESS |
 			PW_STREAM_FLAG_MAP_BUFFERS,
-			params, n_params);
+			params, n_params)) < 0)
+		goto error;
 
 	return 0;
 

@@ -81,6 +81,7 @@ struct stream {
 	struct spa_fraction min_quantum;
 	uint32_t idle_timeout_sec;
 
+	struct format_info format;
 	struct sample_spec ss;
 	struct channel_map map;
 	struct buffer_attr attr;

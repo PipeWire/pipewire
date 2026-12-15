@@ -622,11 +622,8 @@ static int reply_create_playback_stream(struct stream *stream, struct pw_manager
 			TAG_INVALID);
 	}
 	if (client->version >= 21) {
-		struct format_info info;
-		spa_zero(info);
-		info.encoding = ENCODING_PCM;
 		message_put(reply,
-			TAG_FORMAT_INFO, &info,		/* sink_input format */
+			TAG_FORMAT_INFO, &stream->format,	/* sink_input format */
 			TAG_INVALID);
 	}
 
@@ -783,11 +780,8 @@ static int reply_create_record_stream(struct stream *stream, struct pw_manager_o
 			TAG_INVALID);
 	}
 	if (client->version >= 22) {
-		struct format_info info;
-		spa_zero(info);
-		info.encoding = ENCODING_PCM;
 		message_put(reply,
-			TAG_FORMAT_INFO, &info,		/* source_output format */
+			TAG_FORMAT_INFO, &stream->format,	/* source_output format */
 			TAG_INVALID);
 	}
 

@@ -82,6 +82,7 @@ struct stream *stream_new(struct client *client, enum stream_type type, uint32_t
 	stream->client = client;
 	stream->type = type;
 	stream->create_tag = create_tag;
+	stream->format.encoding = ENCODING_PCM;
 	stream->ss = *ss;
 	stream->map = *map;
 	stream->attr = *attr;
@@ -171,6 +172,7 @@ void stream_free(struct stream *stream)
 	free(stream->buffer);
 
 	pw_properties_free(stream->props);
+	format_info_clear(&stream->format);
 
 	free(stream);
 }

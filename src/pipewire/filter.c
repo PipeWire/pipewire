@@ -135,6 +135,7 @@ struct stream {
 	struct spa_handle *hnd_convert;
 	struct spa_node *convert;
 	struct spa_hook convert_listener;
+	enum spa_param_port_config_mode convert_mode;
 	struct spa_io_buffers conv_buffers;
 	struct spa_io_rate_match conv_rate_match;
 
@@ -684,18 +685,35 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struc
 				SPA_TYPE_OBJECT_Props, NULL,
 				SPA_PROP_group, SPA_POD_OPT_String(&group)) < 0)
 			return -EINVAL;
+		stream = find_stream(impl, group);
 		break;
 	case SPA_PARAM_PortConfig:
+	{
+		enum spa_direction dir;
+		enum spa_param_port_config_mode mode;
+
 		if (spa_pod_parse_object(param,
 				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
+				SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(&dir),
+				SPA_PARAM_PORT_CONFIG_mode, SPA_POD_Id(&mode),
 				SPA_PARAM_PORT_CONFIG_group, SPA_POD_OPT_String(&group)) < 0)
 			return -EINVAL;
+
+		stream = find_stream(impl, group);
+		if (stream != NULL) {
+			if (stream->direction != dir)
+				return -EINVAL;
+			if (stream->convert == NULL &&
+			    mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough)
+				return -EINVAL;
+			stream->convert_mode = mode;
+			if (mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough)
+				clear_params(impl, stream, SPA_ID_INVALID, PARAM_FLAG_CONVERT);
+		}
 		break;
 	}
-
-
-	stream = find_stream(impl, group);
-	if (stream != NULL && stream->convert) {
+	}
+	if (stream != NULL && stream->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
 		res = spa_node_set_param(stream->convert, id, flags, param);
 		if (res < 0)
 			return res;
@@ -821,7 +839,7 @@ static int negotiate_buffers(struct filter *impl, struct stream *s)
 
 	pw_log_debug("%p: n_buffers:%d", impl, s->n_buffers);
 
-	if (s->convert == NULL)
+	if (s->convert_mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 		return 0;
 
 	if (s->n_buffers > 0)
@@ -989,7 +1007,7 @@ static int negotiate_format(struct filter *impl, struct stream *s)
 	if (s->have_format)
 		return 0;
 
-	if (s->convert == NULL)
+	if (s->convert_mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 		return 0;
 
 	spa_pod_builder_init(&b, buffer, sizeof(buffer));
@@ -1070,7 +1088,7 @@ static int impl_send_command(void *object, const struct spa_command *command)
 		break;
 	}
 	spa_list_for_each(s, &impl->stream_list, link) {
-		if (s->convert != NULL &&
+		if (s->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough &&
 		    (res = spa_node_send_command(s->convert, command)) < 0) {
 			pw_log_error("%p: can't send command %d: %s",
 					impl, SPA_NODE_COMMAND_ID(command),
@@ -1170,14 +1188,15 @@ static void emit_stream_info(struct filter *d, struct stream *s, bool full)
 			for (i = 0; i < s->info.n_params; i++) {
 				if (s->params[i].user > 0) {
 					s->params[i].flags ^= SPA_PARAM_INFO_SERIAL;
-					if (s->convert != NULL && s->in_recalc == 0)
+					if (s->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough &&
+					    s->in_recalc == 0)
 						handle_stream_param_update(d, s, s->params[i].id);
 					s->params[i].user = 0;
 				}
 			}
 		}
 		spa_list_for_each(p, &s->port_list, link) {
-			if (s->convert == NULL)
+			if (s->convert_mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 				spa_node_emit_port_info(&d->hooks, p->direction, p->id, &s->info);
 		}
 	}
@@ -1256,7 +1275,7 @@ static int impl_port_set_io(void *object, enum spa_direction direction, uint32_t
 
 	stream = port->stream;
 
-	if (stream->convert) {
+	if (stream->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
 		res = spa_node_port_set_io(stream->convert, direction, port->convert_id,
 				id, data, size);
 	} else {
@@ -1280,7 +1299,7 @@ static int impl_port_enum_params(void *object, int seq,
 
 	stream = port->stream;
 
-	if (stream->convert) {
+	if (stream->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
 		res = spa_node_port_enum_params(stream->convert, seq, direction,
 				port->convert_id, id, start, num, filter);
 	} else {
@@ -1295,18 +1314,44 @@ static int add_port_config(struct filter *impl, struct stream *stream,
 	uint8_t buffer[1024];
 	spa_auto(spa_pod_dynamic_builder) b = { 0 };
 	const struct spa_pod *f1;;
+	struct spa_pod_frame f[1];
 	struct spa_pod *param = NULL;
 	uint32_t start = 0;
 
 	spa_pod_dynamic_builder_init(&b, buffer, sizeof(buffer), 4096);
-	f1 = spa_pod_builder_add_object(&b.b,
-			SPA_TYPE_OBJECT_ParamPortConfig, id,
-			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(stream->direction),
-			SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format));
-
-	if (node_enum_params_sync(stream, id, &start, f1, &param, &b.b) > 0)
+	if (stream->convert_mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
+		const char *group = pw_properties_get(stream->props, PW_KEY_PORT_GROUP);
+		spa_pod_builder_push_object(&b.b, &f[0],
+				SPA_TYPE_OBJECT_ParamPortConfig, id);
+		spa_pod_builder_add(&b.b,
+				SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(stream->direction),
+				SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(group),
+				SPA_PARAM_PORT_CONFIG_mode, SPA_POD_Id(SPA_PARAM_PORT_CONFIG_MODE_passthrough),
+				SPA_PARAM_PORT_CONFIG_monitor, SPA_POD_Bool(false),
+				SPA_PARAM_PORT_CONFIG_control, SPA_POD_Bool(false),
+				0);
+		if (format) {
+			spa_pod_builder_add(&b.b,
+				SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format),
+				SPA_PARAM_PORT_CONFIG_format, SPA_POD_Pod(format),
+				0);
+		}
+		param = spa_pod_builder_pop(&b.b, &f[0]);
 		add_param(impl, stream, id, PARAM_FLAG_USER, param);
+	} else {
+		spa_pod_builder_push_object(&b.b, &f[0],
+				SPA_TYPE_OBJECT_ParamPortConfig, id);
+		spa_pod_builder_add(&b.b,
+				SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(stream->direction), 0);
+		if (format) {
+			spa_pod_builder_add(&b.b,
+				SPA_PARAM_PORT_CONFIG_internalFormat, SPA_POD_Pod(format), 0);
+		}
+		f1 = spa_pod_builder_pop(&b.b, &f[0]);
 
+		if (node_enum_params_sync(stream, id, &start, f1, &param, &b.b) > 0)
+			add_param(impl, stream, id, PARAM_FLAG_USER, param);
+	}
 	return 0;
 }
 
@@ -1600,7 +1645,7 @@ static int impl_port_set_param(void *object,
 	if (param)
 		pw_log_pod(SPA_LOG_LEVEL_DEBUG, param);
 
-	if (stream->convert) {
+	if (stream->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
 		res = spa_node_port_set_param(stream->convert, direction, port->convert_id,
 				id, flags, param);
 	} else {
@@ -1700,7 +1745,7 @@ static int impl_port_use_buffers(void *object,
 
 	stream = port->stream;
 
-	if (stream->convert) {
+	if (stream->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
 		res = spa_node_port_use_buffers(stream->convert, direction, port->convert_id,
 				flags, buffers, n_buffers);
 	} else {
@@ -1724,7 +1769,7 @@ static int impl_port_reuse_buffer(void *object, uint32_t port_id, uint32_t buffe
 
 	pw_log_trace("%p: recycle buffer %d", impl, buffer_id);
 
-	if (stream->convert)
+	if (stream->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 		res = spa_node_port_reuse_buffer(stream->convert, port->convert_id, buffer_id);
 	else
 		res = push_queue(stream, &stream->dequeued, &stream->buffers[buffer_id]);
@@ -1826,7 +1871,7 @@ static int impl_node_process(void *object)
 
 		/* always first run convert, do process input and prepare the
 		 * next requested size for output */
-		if (s->convert)
+		if (s->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 			spa_node_process(s->convert);
 
 		if (SPA_LIKELY(r != NULL)) {
@@ -1903,7 +1948,7 @@ static int impl_node_process(void *object)
 			}
 			s->queued_size = s->queued.outcount;
 			if (io->status == SPA_STATUS_HAVE_DATA &&
-			    s->convert != NULL )
+			    s->convert_mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 				spa_node_process(s->convert);
 		}
 	}
@@ -3181,11 +3226,13 @@ void *pw_filter_add_port(struct pw_filter *filter,
 			goto error_free;
 
 		s->convert = iface;
+		s->convert_mode = SPA_PARAM_PORT_CONFIG_MODE_none;
 		spa_node_add_listener(s->convert, &s->convert_listener,
 				&convert_events, s);
 
 		link_io(impl, s);
 	} else {
+		s->convert_mode = SPA_PARAM_PORT_CONFIG_MODE_passthrough;
 		alloc_port(impl, s, direction, 0);
 	}
 

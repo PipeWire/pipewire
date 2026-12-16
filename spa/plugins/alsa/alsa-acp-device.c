@@ -1019,10 +1019,30 @@ static const struct spa_device_methods impl_device = {
 	.set_param = impl_set_param,
 };
 
+static void on_volume_changed(void *data, struct acp_device *dev);
+static void on_mute_changed(void *data, struct acp_device *dev);
+
 static void card_props_changed(void *data)
 {
 	struct impl *this = data;
+	struct acp_card *card = this->card;
+	uint32_t i;
+
 	spa_log_info(this->log, "card properties changed");
+
+	for (i = 0; i < card->n_devices; i++) {
+		struct acp_device *d = card->devices[i];
+
+		if (!(d->flags & ACP_DEVICE_ELD_CHANGED))
+			continue;
+		d->flags &= ~ACP_DEVICE_ELD_CHANGED;
+		if (d->flags & ACP_DEVICE_ACTIVE) {
+			emit_node(this, card->profiles[card->active_profile_index], d);
+			on_volume_changed(this, d);
+			on_mute_changed(this, d);
+			on_latency_changed(this, d);
+		}
+	}
 
 	this->info.change_mask |= SPA_DEVICE_CHANGE_MASK_PARAMS;
 	this->params[IDX_EnumRoute].user++;

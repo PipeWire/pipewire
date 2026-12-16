@@ -246,6 +246,7 @@ struct acp_device {
 #define ACP_DEVICE_IEC958	(1<<4)
 #define ACP_DEVICE_HIDDEN	(1<<5)
 #define ACP_DEVICE_FORMAT_CHANGED	(1<<6)
+#define ACP_DEVICE_ELD_CHANGED	(1<<7)
 	uint32_t flags;
 
 	const char *name;

@@ -1584,7 +1584,11 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 		if (port_eld_device(impl, p) != device)
 			continue;
 		found = true;
-		changed |= update_port_eld(p, &eld);
+		if (update_port_eld(p, &eld)) {
+			changed = true;
+			for (uint32_t i = 0; i < p->port.n_devices; i++)
+				p->port.devices[i]->flags |= ACP_DEVICE_ELD_CHANGED;
+		}
 		if (impl->use_ucm) {
 			pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(p);
 			ucm_device = data->device;

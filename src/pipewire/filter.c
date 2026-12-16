@@ -335,12 +335,14 @@ static int add_param(struct filter *impl, struct stream *stream,
 		}
 	} else {
 		spa_list_append(&impl->param_list, &p->link);
-		idx = get_param_index(id);
-		if (idx != -1) {
-			impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
-			impl->params[idx].flags |= SPA_PARAM_INFO_READ;
-			impl->params[idx].user++;
-		}
+	}
+	/* always check node params as well. some stream params such as PropInfo
+	 * Props and Tag are exposed on the node */
+	idx = get_param_index(id);
+	if (idx != -1) {
+		impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
+		impl->params[idx].flags |= SPA_PARAM_INFO_READ;
+		impl->params[idx].user++;
 	}
 	return 0;
 }
@@ -387,6 +389,10 @@ static void clear_params(struct filter *impl, struct stream *stream, uint32_t id
 					stream->params[i].flags &= ~SPA_PARAM_INFO_READ;
 					stream->params[i].user++;
 				}
+				impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
+				impl->params[NODE_PropInfo].user++;
+				impl->params[NODE_Props].user++;
+				impl->params[NODE_Tag].user++;
 			} else {
 				impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
 				for (i = 0; i < N_NODE_PARAMS; i++) {
@@ -401,10 +407,22 @@ static void clear_params(struct filter *impl, struct stream *stream, uint32_t id
 					stream->params[idx].flags &= ~SPA_PARAM_INFO_READ;
 					stream->params[idx].user++;
 				}
-				if (id == SPA_PARAM_EnumFormat)
+				switch (id) {
+				case SPA_PARAM_EnumFormat:
 					clear_params(impl, stream, SPA_PARAM_EnumPortConfig, flags);
-				else if (id == SPA_PARAM_Format)
+					break;
+				case SPA_PARAM_Format:
 					clear_params(impl, stream, SPA_PARAM_PortConfig, flags);
+					break;
+				case SPA_PARAM_PropInfo:
+				case SPA_PARAM_Props:
+				case SPA_PARAM_Tag:
+					if ((idx = get_param_index(id)) != -1) {
+						impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;
+						impl->params[idx].user++;
+					}
+					break;
+				}
 			} else {
 				if ((idx = get_param_index(id)) != -1) {
 					impl->info.change_mask |= SPA_NODE_CHANGE_MASK_PARAMS;

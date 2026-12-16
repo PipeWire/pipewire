@@ -6,6 +6,7 @@
 #include <spa/pod/builder.h>
 #include <spa/pod/command.h>
 #include <spa/pod/event.h>
+#include <spa/pod/filter.h>
 #include <spa/pod/iter.h>
 #include <spa/pod/parser.h>
 #include <spa/pod/vararg.h>
@@ -1701,6 +1702,53 @@ PWTEST(pod_overflow2)
 	return PWTEST_PASS;
 }
 
+PWTEST(pod_filter_enum_dedup)
+{
+	uint8_t b1[4096], b2[4096], br[4096];
+	struct spa_pod_builder builder1, builder2, result;
+	struct spa_pod *pod1, *pod2, *out;
+	const struct spa_pod_prop *prop;
+	const struct spa_pod_choice *choice;
+	struct spa_pod_frame f[2];
+	int res;
+
+	/* None(false) filtered with Enum(false, [false, true]) should
+	 * yield None(false). The enum has false as both the default and
+	 * the first alternative, so the only intersection value is false.
+	 * Without dedup this produced Enum(false, [false, false]). */
+	spa_pod_builder_init(&builder1, b1, sizeof(b1));
+	spa_pod_builder_push_object(&builder1, &f[0], SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+	spa_pod_builder_prop(&builder1, SPA_FORMAT_AUDIO_format, 0);
+	spa_pod_builder_bool(&builder1, false);
+	pod1 = spa_pod_builder_pop(&builder1, &f[0]);
+
+	spa_pod_builder_init(&builder2, b2, sizeof(b2));
+	spa_pod_builder_push_object(&builder2, &f[0], SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+	spa_pod_builder_prop(&builder2, SPA_FORMAT_AUDIO_format, 0);
+	spa_pod_builder_push_choice(&builder2, &f[1], SPA_CHOICE_Enum, 0);
+	spa_pod_builder_bool(&builder2, false);
+	spa_pod_builder_bool(&builder2, false);
+	spa_pod_builder_bool(&builder2, true);
+	spa_pod_builder_pop(&builder2, &f[1]);
+	pod2 = spa_pod_builder_pop(&builder2, &f[0]);
+
+	spa_pod_builder_init(&result, br, sizeof(br));
+
+	res = spa_pod_filter(&result, &out, pod1, pod2);
+	spa_assert_se(res == 0);
+	spa_assert_se(out != NULL);
+
+	prop = spa_pod_find_prop(out, NULL, SPA_FORMAT_AUDIO_format);
+	spa_assert_se(prop != NULL);
+	spa_assert_se(spa_pod_is_choice(&prop->value));
+
+	choice = (const struct spa_pod_choice *)&prop->value;
+	spa_assert_se(choice->body.type == SPA_CHOICE_None);
+	spa_assert_se(SPA_POD_CHOICE_N_VALUES(choice) == 1);
+
+	return PWTEST_PASS;
+}
+
 PWTEST_SUITE(spa_pod)
 {
 	pwtest_add(pod_abi_sizes, PWTEST_NOARG);
@@ -1715,6 +1763,7 @@ PWTEST_SUITE(spa_pod)
 	pwtest_add(pod_static, PWTEST_NOARG);
 	pwtest_add(pod_overflow, PWTEST_NOARG);
 	pwtest_add(pod_overflow2, PWTEST_NOARG);
+	pwtest_add(pod_filter_enum_dedup, PWTEST_NOARG);
 
 	return PWTEST_PASS;
 }

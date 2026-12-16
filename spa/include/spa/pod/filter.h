@@ -74,7 +74,7 @@ spa_pod_filter_prop(struct spa_pod_builder *b,
 	const struct spa_pod *v1, *v2;
 	struct spa_pod_choice *nc, dummy;
 	uint32_t j, k, nalt1, nalt2, nc_offs;
-	void *alt1, *alt2, *a1, *a2;
+	void *alt1, *alt2, *a1, *a2, *at;
 	uint32_t type, size, p1c, p2c;
 	struct spa_pod_frame f;
 	int res, n_copied = 0;
@@ -102,6 +102,7 @@ spa_pod_filter_prop(struct spa_pod_builder *b,
 	spa_zero(dummy);
 
 	nc_offs = f.offset;
+	at = NULL;
 
 	/* start with an empty child and we will select a good default
 	 * below */
@@ -123,9 +124,13 @@ spa_pod_filter_prop(struct spa_pod_builder *b,
 		for (j = 0, a2 = alt2; j < nalt2; j++, a2 = SPA_PTROFF(a2, size, void)) {
 			for (k = 0, a1 = alt1; k < nalt1; k++, a1 = SPA_PTROFF(a1,size,void)) {
 				if (spa_pod_compare_value(type, a1, a2, size) == 0) {
-					if (n_copied++ == 0)
+					if (at == NULL || spa_pod_compare_value(type, a1, at, size) != 0) {
 						spa_pod_builder_raw(b, a1, size);
-					spa_pod_builder_raw(b, a1, size);
+						if (n_copied++ == 0) {
+							spa_pod_builder_raw(b, a1, size);
+							at = a1;
+						}
+					}
 				}
 			}
 		}

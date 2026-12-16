@@ -534,25 +534,10 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 	case 0 ... 1:
 	{
 		struct dir *dir = &this->dir[index];
-		struct spa_pod_frame f[1];
+		struct spa_pod_frame f[2];
+		struct spa_audio_info info = { 0 };
+		bool add_format = false, can_convert = false;
 
-		spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_ParamPortConfig, id);
-		spa_pod_builder_add(b,
-			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(dir->direction),
-			SPA_PARAM_PORT_CONFIG_mode,      SPA_POD_CHOICE_ENUM_Id(5,
-				SPA_PARAM_PORT_CONFIG_MODE_none,
-				SPA_PARAM_PORT_CONFIG_MODE_none,
-				SPA_PARAM_PORT_CONFIG_MODE_dsp,
-				SPA_PARAM_PORT_CONFIG_MODE_passthrough,
-				SPA_PARAM_PORT_CONFIG_MODE_convert),
-			SPA_PARAM_PORT_CONFIG_monitor,   SPA_POD_CHOICE_Bool(false),
-			SPA_PARAM_PORT_CONFIG_control,   SPA_POD_CHOICE_Bool(false),
-			0);
-		if (this->group_name[0]) {
-			spa_pod_builder_add(b,
-				SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(this->group_name),
-				0);
-		}
 		if (filter != NULL) {
 			const struct spa_pod *format = NULL;
 
@@ -562,14 +547,16 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 				return -EINVAL;
 
 			if (format != NULL) {
-				struct spa_audio_info info = { 0 };
-
+				add_format = true;
 				if (spa_format_audio_parse(format, &info) < 0)
 					goto done;
 				if (info.media_type != SPA_MEDIA_TYPE_audio)
 					goto done;
 
 				switch (info.media_subtype) {
+				case SPA_MEDIA_SUBTYPE_raw:
+					can_convert = true;
+					break;
 				case SPA_MEDIA_SUBTYPE_iec958:
 					if (this->iec958_codec == SPA_AUDIO_IEC958_CODEC_PCM)
 						goto done;
@@ -582,14 +569,40 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 					info.info.raw.channels = this->iec958_layout.n_channels;
 					memcpy(info.info.raw.position, this->iec958_layout.position,
 							this->iec958_layout.n_channels * sizeof(uint32_t));
+					can_convert = true;
 					break;
 				default:
 					break;
 				}
-				spa_pod_builder_prop(b, SPA_PARAM_PORT_CONFIG_format, 0);
-				spa_format_audio_build(b, id, &info);
 			}
+		}
 done:
+		spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_ParamPortConfig, id);
+		spa_pod_builder_add(b,
+			SPA_PARAM_PORT_CONFIG_direction, SPA_POD_Id(dir->direction),
+			0);
+		spa_pod_builder_prop(b, SPA_PARAM_PORT_CONFIG_mode, 0);
+	        spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_Enum, 0);
+		spa_pod_builder_id(b, SPA_PARAM_PORT_CONFIG_MODE_none);
+		spa_pod_builder_id(b, SPA_PARAM_PORT_CONFIG_MODE_none);
+		spa_pod_builder_id(b, SPA_PARAM_PORT_CONFIG_MODE_passthrough);
+		if (can_convert) {
+			spa_pod_builder_id(b, SPA_PARAM_PORT_CONFIG_MODE_dsp);
+			spa_pod_builder_id(b, SPA_PARAM_PORT_CONFIG_MODE_convert);
+		}
+	        spa_pod_builder_pop(b, &f[1]);
+		spa_pod_builder_add(b,
+			SPA_PARAM_PORT_CONFIG_monitor,   SPA_POD_CHOICE_Bool(false),
+			SPA_PARAM_PORT_CONFIG_control,   SPA_POD_CHOICE_Bool(false),
+			0);
+		if (this->group_name[0]) {
+			spa_pod_builder_add(b,
+				SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(this->group_name),
+				0);
+		}
+		if (add_format) {
+			spa_pod_builder_prop(b, SPA_PARAM_PORT_CONFIG_format, 0);
+			spa_format_audio_build(b, id, &info);
 		}
 		*param = spa_pod_builder_pop(b, &f[0]);
 		break;

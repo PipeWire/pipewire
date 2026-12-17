@@ -4823,6 +4823,17 @@ static void profile_set_set_descriptions(pa_alsa_profile_set *ps) {
     };
     pa_alsa_profile *p;
     void *state;
+    bool has_inputs = false, has_outputs = false, one_way;
+
+    PA_HASHMAP_FOREACH(p, ps->profiles, state) {
+        if (p->supported) {
+            if (p->input_mappings)
+                has_inputs = true;
+            if (p->output_mappings)
+                has_outputs = true;
+        }
+    }
+    one_way = has_inputs != has_outputs;
 
     PA_HASHMAP_FOREACH(p, ps->profiles, state) {
         if (!p->description) {
@@ -4843,7 +4854,7 @@ static void profile_set_set_descriptions(pa_alsa_profile_set *ps) {
                     if (!pa_strbuf_isempty(sb))
                         pa_strbuf_puts(sb, " + ");
 
-                    pa_strbuf_printf(sb, _("%s Output"), m->description);
+                    pa_strbuf_printf(sb, one_way ? "%s" : _("%s Output"), m->description);
                 }
 
             if (p->input_mappings)
@@ -4851,7 +4862,7 @@ static void profile_set_set_descriptions(pa_alsa_profile_set *ps) {
                     if (!pa_strbuf_isempty(sb))
                         pa_strbuf_puts(sb, " + ");
 
-                    pa_strbuf_printf(sb, _("%s Input"), m->description);
+                    pa_strbuf_printf(sb, one_way ? "%s" : _("%s Input"), m->description);
                 }
 
             p->description = pa_strbuf_to_string_free(sb);

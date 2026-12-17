@@ -1827,7 +1827,7 @@ static int do_create_playback_stream(struct client *client, uint32_t command, ui
 		target_object = spa_aprintf("%u", sink_index);
 	}
 	if (target_object) {
-		if (o != NULL && o->u.stream.group[0]) {
+		if (o != NULL && o->u.stream.group != NULL) {
 			struct spa_json_builder b;
 			spa_autofree char *ptr = NULL;
 			size_t size;
@@ -1836,7 +1836,7 @@ static int do_create_playback_stream(struct client *client, uint32_t command, ui
 				goto error;
 			spa_json_builder_array_push(&b, "{");
 			spa_json_builder_object_string(&b, PW_KEY_TARGET_OBJECT, target_object);
-			spa_json_builder_object_string(&b, PW_KEY_TARGET_STREAM, &o->u.stream.group[13]);
+			spa_json_builder_object_string(&b, PW_KEY_TARGET_STREAM, o->u.stream.group);
 			spa_json_builder_pop(&b, "}");
 			if ((res = spa_json_builder_close(&b)) < 0)
 				goto error;
@@ -2138,7 +2138,7 @@ static int do_create_record_stream(struct client *client, uint32_t command, uint
 		target_object = spa_aprintf("%u", source_index);
 	}
 	if (target_object) {
-		if (o != NULL && o->u.stream.group[0]) {
+		if (o != NULL && o->u.stream.group != NULL) {
 			struct spa_json_builder b;
 			spa_autofree char *ptr = NULL;
 			size_t size;
@@ -2147,7 +2147,7 @@ static int do_create_record_stream(struct client *client, uint32_t command, uint
 				goto error;
 			spa_json_builder_array_push(&b, "{");
 			spa_json_builder_object_string(&b, PW_KEY_TARGET_OBJECT, target_object);
-			spa_json_builder_object_string(&b, PW_KEY_TARGET_STREAM, &o->u.stream.group[13]);
+			spa_json_builder_object_string(&b, PW_KEY_TARGET_STREAM, o->u.stream.group);
 			spa_json_builder_pop(&b, "}");
 			if ((res = spa_json_builder_close(&b)) < 0)
 				goto error;
@@ -2790,7 +2790,7 @@ static int set_node_volume_mute(struct pw_manager_object *o,
 
 	spa_pod_builder_push_object(&b, &f[0],
 			SPA_TYPE_OBJECT_Props,  SPA_PARAM_Props);
-	if (o->u.stream.group[0])
+	if (o->u.stream.group)
 		spa_pod_builder_add(&b,
 				SPA_PROP_group, SPA_POD_String(o->u.stream.group), 0);
 	if (vol)
@@ -3905,7 +3905,7 @@ static int fill_sink_info(struct client *client, struct message *m,
 				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&iformat),
 				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0)
 					continue;
-			if ((group != NULL && !spa_streq(group, &o->u.stream.group[13])) ||
+			if (!spa_streq(group, o->u.stream.group) ||
 			    (format == NULL && iformat == NULL))
 				continue;
 			if (format == NULL)
@@ -4955,20 +4955,20 @@ static int do_move_stream(struct client *client, uint32_t command, uint32_t tag,
 		target_serial = dev->serial;
 	}
 
-	if (o->u.stream.group[0]) {
+	if (o->u.stream.group != NULL) {
 		char key[512];
 		struct spa_json_builder b;
 		spa_autofree char *ptr = NULL;
 		size_t size;
 
-		snprintf(key, sizeof(key), METADATA_TARGET_STREAM".%s", &o->u.stream.group[13]);
+		snprintf(key, sizeof(key), METADATA_TARGET_STREAM".%s", o->u.stream.group);
 
 		if ((res = spa_json_builder_memstream(&b, &ptr, &size, 0)) < 0)
 			return res;
 		spa_json_builder_array_push(&b, "{");
 		spa_json_builder_object_stringf(&b, METADATA_TARGET_OBJECT, "%"PRIi64, target_serial);
-		if (dev->u.stream.group[0])
-			spa_json_builder_object_string(&b, METADATA_TARGET_STREAM, &dev->u.stream.group[13]);
+		if (dev->u.stream.group != NULL)
+			spa_json_builder_object_string(&b, METADATA_TARGET_STREAM, dev->u.stream.group);
 		spa_json_builder_pop(&b, "}");
 		if ((res = spa_json_builder_close(&b)) < 0)
 			return res;

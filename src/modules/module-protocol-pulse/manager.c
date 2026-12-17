@@ -587,6 +587,10 @@ static void node_destroy(struct object *o)
 		pw_node_info_free(o->info);
 		o->info = NULL;
 	}
+	if (spa_streq(o->this.type, PW_TYPE_INTERFACE_NODE_Stream)) {
+		free (o->this.u.stream.group);
+		o->this.u.stream.group = NULL;
+	}
 }
 
 static int stream_type_from_media_class(const struct spa_dict *props)
@@ -617,7 +621,7 @@ static struct object *find_child_stream(struct object *o, const char *group)
 	struct object *c;
 
 	spa_list_for_each(c, &o->child_list, link) {
-		if (spa_streq(group, &c->this.u.stream.group[13]))
+		if (spa_streq(group, c->this.u.stream.group))
 			return c;
 	}
 	return NULL;
@@ -626,14 +630,15 @@ static struct object *find_child_stream(struct object *o, const char *group)
 static int update_stream_props(struct object *o, const struct spa_dict *props)
 {
 	int res, changed = 0;
-	const char *group_props, *str;
+	const char *group_props = NULL, *str;
 	const struct spa_dict_item *it;
 
-	group_props = spa_dict_lookup(props, o->this.u.stream.group);
-
         spa_dict_for_each(it, props) {
-		if (spa_strstartswith(it->key, "stream.props."))
+		if (spa_strstartswith(it->key, "stream.props.")) {
+			if (spa_streq(o->this.u.stream.group, &it->key[13]))
+				group_props = it->value;
 			continue;
+		}
 		if ((res = pw_properties_set(o->this.props, it->key, it->value)) >= 0)
                         changed += res;
 	}
@@ -699,9 +704,7 @@ static void node_update_children(struct object *o)
 			c->this.serial = o->this.serial;
 			c->this.index = o->this.index;
 			c->this.u.stream.monitor = false;
-			if (group != NULL)
-				snprintf(c->this.u.stream.group, sizeof (c->this.u.stream.group),
-						"stream.props.%s", group);
+			c->this.u.stream.group = group ? strdup(group) : NULL;
 
 			update_stream_props(c, &o->this.props->dict);
 
@@ -724,9 +727,8 @@ static void node_update_children(struct object *o)
 				c->this.serial = o->this.serial;
 				c->this.index = o->this.index;
 				c->this.u.stream.monitor = true;
-				if (group != NULL)
-					snprintf(c->this.u.stream.group, sizeof (c->this.u.stream.group),
-							"stream.props.%s", group);
+				c->this.u.stream.group = group ? strdup(group) : NULL;
+
 				update_stream_props(c, &o->this.props->dict);
 
 				c->this.u.stream.type = PW_MANAGER_STREAM_TYPE_SOURCE;

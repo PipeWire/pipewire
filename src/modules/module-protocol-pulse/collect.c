@@ -296,7 +296,7 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 					pw_log_error("cannot parse PortConfig param");
 					continue;
 			}
-			if ((group != NULL && !spa_streq(group, &device->u.stream.group[13])) ||
+			if (!spa_streq(group, device->u.stream.group) ||
 			    (format == NULL && iformat == NULL))
 				continue;
 			if (format == NULL ||
@@ -317,7 +317,7 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 					pw_log_error("cannot parse Props param");
 					continue;
 			}
-			if (group != NULL && !spa_streq(group, &device->u.stream.group[13]))
+			if (!spa_streq(group, device->u.stream.group))
 				continue;
 			if (!dev_info->have_volume) {
 				struct volume_info volume_info = dev_info->volume_info;

@@ -3728,6 +3728,44 @@ static int fill_card_info(struct client *client, struct message *m,
 	return 0;
 }
 
+static uint32_t collect_format_info(struct pw_manager_object *o, uint32_t id,
+		struct format_info *info, uint32_t max_info)
+{
+	struct spa_list *param_list = pw_manager_object_get_param_list(o);
+	struct pw_manager_param *p;
+	uint32_t n_info = 0;
+
+	spa_list_for_each(p, param_list, link) {
+		uint32_t index = 0;
+		const struct spa_pod *format = NULL;
+		const char *group = NULL;
+
+		if (p->id != id)
+			continue;
+
+		if (spa_pod_parse_object(p->param,
+			SPA_TYPE_OBJECT_ParamPortConfig, NULL,
+			SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&format),
+			SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0)
+				continue;
+		if (!spa_streq(group, o->u.stream.group) || format == NULL)
+			continue;
+
+		while (n_info < max_info) {
+			spa_zero(info[n_info]);
+			if (format_info_from_param(&info[n_info], format, index++) < 0)
+				break;
+			if (info[n_info].encoding == ENCODING_ANY ||
+			    (info[n_info].encoding == ENCODING_PCM && info[n_info].props != NULL)) {
+				format_info_clear(&info[n_info]);
+				continue;
+			}
+			n_info++;
+		}
+	}
+	return n_info;
+}
+
 static int fill_sink_info_proplist(struct message *m, const struct spa_dict *sink_props,
 		const struct pw_manager_object *card)
 {
@@ -3886,43 +3924,11 @@ static int fill_sink_info(struct client *client, struct message *m,
 			TAG_INVALID);
 	}
 	if (client->version >= 21) {
-		struct pw_manager_param *p;
 		struct format_info info[32];
 		uint32_t i, n_info = 0;
-		struct spa_list *param_list = pw_manager_object_get_param_list(o);
 
-		spa_list_for_each(p, param_list, link) {
-			uint32_t index = 0;
-			const struct spa_pod *format = NULL, *iformat = NULL;
-			const char *group = NULL;
+		n_info = collect_format_info(o, SPA_PARAM_EnumPortConfig, info, SPA_N_ELEMENTS(info));
 
-			if (p->id != SPA_PARAM_EnumPortConfig)
-				continue;
-
-			if (spa_pod_parse_object(p->param,
-				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
-				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
-				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&iformat),
-				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0)
-					continue;
-			if (!spa_streq(group, o->u.stream.group) ||
-			    (format == NULL && iformat == NULL))
-				continue;
-			if (format == NULL)
-				format = iformat;
-
-			while (n_info < SPA_N_ELEMENTS(info)) {
-				spa_zero(info[n_info]);
-				if (format_info_from_param(&info[n_info], format, index++) < 0)
-					break;
-				if (info[n_info].encoding == ENCODING_ANY ||
-				    (info[n_info].encoding == ENCODING_PCM && info[n_info].props != NULL)) {
-					format_info_clear(&info[n_info]);
-					continue;
-				}
-				n_info++;
-			}
-		}
 		message_put(m,
 			TAG_U8, n_info,				/* n_formats */
 			TAG_INVALID);
@@ -4086,13 +4092,20 @@ static int fill_source_info(struct client *client, struct message *m,
 			TAG_INVALID);
 	}
 	if (client->version >= 21) {
-		struct format_info info;
-		spa_zero(info);
-		info.encoding = ENCODING_PCM;
+		struct format_info info[32];
+		uint32_t i, n_info = 0;
+
+		n_info = collect_format_info(o, SPA_PARAM_EnumPortConfig, info, SPA_N_ELEMENTS(info));
+
 		message_put(m,
-			TAG_U8, 1,			/* n_formats */
-			TAG_FORMAT_INFO, &info,
+			TAG_U8, n_info,				/* n_formats */
 			TAG_INVALID);
+		for (i = 0; i < n_info; i++) {
+			message_put(m,
+				TAG_FORMAT_INFO, &info[i],
+				TAG_INVALID);
+			format_info_clear(&info[i]);
+		}
 	}
 	return 0;
 }
@@ -4225,12 +4238,17 @@ static int fill_sink_input_info(struct client *client, struct message *m,
 			TAG_BOOLEAN, true,		/* volume writable */
 			TAG_INVALID);
 	if (client->version >= 21) {
-		struct format_info fi;
-		format_info_from_spec(&fi, &dev_info.ss, &dev_info.map);
+		struct format_info info[1];
+		uint32_t n_info = 0;
+
+		n_info = collect_format_info(o, SPA_PARAM_PortConfig, info, SPA_N_ELEMENTS(info));
+		if (n_info == 0)
+			format_info_from_spec(info, &dev_info.ss, &dev_info.map);
+
 		message_put(m,
-			TAG_FORMAT_INFO, &fi,
+			TAG_FORMAT_INFO, info,
 			TAG_INVALID);
-		format_info_clear(&fi);
+		format_info_clear(info);
 	}
 	return 0;
 }
@@ -4304,16 +4322,21 @@ static int fill_source_output_info(struct client *client, struct message *m,
 			TAG_BOOLEAN, corked,		/* corked */
 			TAG_INVALID);
 	if (client->version >= 22) {
-		struct format_info fi;
-		format_info_from_spec(&fi, &dev_info.ss, &dev_info.map);
+		struct format_info info[1];
+		uint32_t n_info;
+
+		n_info = collect_format_info(o, SPA_PARAM_PortConfig, info, SPA_N_ELEMENTS(info));
+		if (n_info == 0)
+			format_info_from_spec(info, &dev_info.ss, &dev_info.map);
+
 		message_put(m,
 			TAG_CVOLUME, &dev_info.volume_info.volume,
 			TAG_BOOLEAN, dev_info.volume_info.mute,	/* muted */
 			TAG_BOOLEAN, true,		/* has_volume */
 			TAG_BOOLEAN, true,		/* volume writable */
-			TAG_FORMAT_INFO, &fi,
+			TAG_FORMAT_INFO, info,
 			TAG_INVALID);
-		format_info_clear(&fi);
+		format_info_clear(info);
 	}
 	return 0;
 }

@@ -4727,19 +4727,6 @@ static void profile_set_add_auto(pa_alsa_profile_set *ps) {
 
 static int profile_verify(pa_alsa_profile *p) {
 
-    static const struct description_map well_known_descriptions[] = {
-        { "output:analog-mono+input:analog-mono",     N_("Analog Mono Duplex") },
-        { "output:analog-stereo+input:analog-stereo", N_("Analog Stereo Duplex") },
-        { "output:analog-stereo-headset+input:analog-stereo-headset", N_("Headset") },
-        { "output:analog-stereo-speakerphone+input:analog-stereo-speakerphone", N_("Speakerphone") },
-        { "output:iec958-stereo+input:iec958-stereo", N_("Digital Stereo Duplex (IEC958)") },
-        { "output:multichannel-output+input:multichannel-input", N_("Multichannel Duplex") },
-        { "output:unknown-stereo+input:unknown-stereo", N_("Stereo Duplex") },
-        { "output:analog-output-surround71+output:analog-output-chat+input:analog-input", N_("Mono Chat + 7.1 Surround") },
-        { "off",                                      N_("Off") }
-    };
-    const char *description_key = p->description_key ? p->description_key : p->name;
-
     pa_assert(p);
 
     /* Replace the output mapping names by the actual mappings */
@@ -4819,38 +4806,57 @@ static int profile_verify(pa_alsa_profile *p) {
         return -1;
     }
 
-    if (!p->description)
-        p->description = pa_xstrdup(lookup_description(description_key,
-                                                       well_known_descriptions,
-                                                       PA_ELEMENTSOF(well_known_descriptions)));
-
-    if (!p->description) {
-        pa_strbuf *sb;
-        uint32_t idx;
-        pa_alsa_mapping *m;
-
-        sb = pa_strbuf_new();
-
-        if (p->output_mappings)
-            PA_IDXSET_FOREACH(m, p->output_mappings, idx) {
-                if (!pa_strbuf_isempty(sb))
-                    pa_strbuf_puts(sb, " + ");
-
-                pa_strbuf_printf(sb, _("%s Output"), m->description);
-            }
-
-        if (p->input_mappings)
-            PA_IDXSET_FOREACH(m, p->input_mappings, idx) {
-                if (!pa_strbuf_isempty(sb))
-                    pa_strbuf_puts(sb, " + ");
-
-                pa_strbuf_printf(sb, _("%s Input"), m->description);
-            }
-
-        p->description = pa_strbuf_to_string_free(sb);
-    }
-
     return 0;
+}
+
+static void profile_set_set_descriptions(pa_alsa_profile_set *ps) {
+    static const struct description_map well_known_descriptions[] = {
+        { "output:analog-mono+input:analog-mono",     N_("Analog Mono Duplex") },
+        { "output:analog-stereo+input:analog-stereo", N_("Analog Stereo Duplex") },
+        { "output:analog-stereo-headset+input:analog-stereo-headset", N_("Headset") },
+        { "output:analog-stereo-speakerphone+input:analog-stereo-speakerphone", N_("Speakerphone") },
+        { "output:iec958-stereo+input:iec958-stereo", N_("Digital Stereo Duplex (IEC958)") },
+        { "output:multichannel-output+input:multichannel-input", N_("Multichannel Duplex") },
+        { "output:unknown-stereo+input:unknown-stereo", N_("Stereo Duplex") },
+        { "output:analog-output-surround71+output:analog-output-chat+input:analog-input", N_("Mono Chat + 7.1 Surround") },
+        { "off",                                      N_("Off") }
+    };
+    pa_alsa_profile *p;
+    void *state;
+
+    PA_HASHMAP_FOREACH(p, ps->profiles, state) {
+        if (!p->description) {
+            const char *description_key = p->description_key ? p->description_key : p->name;
+            p->description = pa_xstrdup(lookup_description(description_key,
+                                                           well_known_descriptions,
+                                                           PA_ELEMENTSOF(well_known_descriptions)));
+        }
+        if (!p->description) {
+            pa_strbuf *sb;
+            uint32_t idx;
+            pa_alsa_mapping *m;
+
+            sb = pa_strbuf_new();
+
+            if (p->output_mappings)
+                PA_IDXSET_FOREACH(m, p->output_mappings, idx) {
+                    if (!pa_strbuf_isempty(sb))
+                        pa_strbuf_puts(sb, " + ");
+
+                    pa_strbuf_printf(sb, _("%s Output"), m->description);
+                }
+
+            if (p->input_mappings)
+                PA_IDXSET_FOREACH(m, p->input_mappings, idx) {
+                    if (!pa_strbuf_isempty(sb))
+                        pa_strbuf_puts(sb, " + ");
+
+                    pa_strbuf_printf(sb, _("%s Input"), m->description);
+                }
+
+            p->description = pa_strbuf_to_string_free(sb);
+        }
+    }
 }
 
 void pa_alsa_profile_dump(pa_alsa_profile *p) {
@@ -5314,6 +5320,7 @@ void pa_alsa_profile_set_probe(
     pa_xfree(probe_order);
 
     profile_set_set_availability_groups(ps);
+    profile_set_set_descriptions(ps);
 
     ps->probed = true;
 }

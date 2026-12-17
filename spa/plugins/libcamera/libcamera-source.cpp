@@ -2219,7 +2219,9 @@ impl::impl(spa_log *log, spa_loop *data_loop, spa_system *system,
 	  manager(std::move(manager)),
 	  camera(std::move(camera)),
 	  config(std::move(config)),
-	  allocator(this->camera)
+	  allocator(this->camera),
+	  ctrls(this->camera->controls()),
+	  initial_controls(this->camera->controls())
 {
 	libcamera_log_topic_init(log);
 

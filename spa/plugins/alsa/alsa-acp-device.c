@@ -230,7 +230,7 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 
 	info.change_mask = SPA_DEVICE_OBJECT_CHANGE_MASK_PROPS;
 
-	items = alloca((dev->props.n_items + 18) * sizeof(*items));
+	items = alloca((dev->props.n_items + 19) * sizeof(*items));
 	n_items = 0;
 
 	snprintf(card_index, sizeof(card_index), "%d", card->index);
@@ -299,6 +299,11 @@ static int emit_node(struct impl *this, struct acp_card_profile *profile,
 		items[n_items++] = SPA_DICT_ITEM_INIT(ACP_KEY_HDMI_PRODUCT_NAME, product);
 	if ((port_id = device_port_prop(dev, ACP_KEY_HDMI_PORT_ID)))
 		items[n_items++] = SPA_DICT_ITEM_INIT(ACP_KEY_HDMI_PORT_ID, port_id);
+
+	if (!(dev->flags & ACP_DEVICE_UCM_DEVICE) && dev->n_ports == 1 &&
+	    (encoder != NULL || spa_strstartswith(dev->device_strings[0], "hdmi:")))
+		items[n_items++] = SPA_DICT_ITEM_INIT("device.route.description",
+				dev->ports[0]->description);
 
 	acp_dict_for_each(it, &dev->props)
 		items[n_items++] = SPA_DICT_ITEM_INIT(it->key, it->value);

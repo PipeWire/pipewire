@@ -511,7 +511,7 @@ static enum encoding format_encoding_from_id(uint32_t id)
 	return ENCODING_ANY;
 }
 
-int format_parse_param(const struct spa_pod *param, bool collect,
+int format_parse_param(const struct spa_pod *param, bool *encoded,
 		struct sample_spec *ss, struct channel_map *map,
 		const struct sample_spec *def_ss, const struct channel_map *def_map)
 {
@@ -539,17 +539,16 @@ int format_parse_param(const struct spa_pod *param, bool collect,
 			    info.info.raw.channels == 0)
 				return -ENOTSUP;
 		}
+		*encoded = false;
 		break;
 	case SPA_MEDIA_SUBTYPE_iec958:
 	{
 		struct spa_audio_info_iec958 iec;
 
-		if (collect)
-			return -ENOTSUP;
-
 		if (spa_format_audio_iec958_parse(param, &iec) < 0)
 			return -ENOTSUP;
 
+		*encoded = true;
 		info.info.raw.format = SPA_AUDIO_FORMAT_S16;
 		info.info.raw.rate = iec.rate;
 		info.info.raw.position[0] = SPA_AUDIO_CHANNEL_FL;

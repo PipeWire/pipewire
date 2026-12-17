@@ -250,6 +250,7 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 			 struct device_info *dev_info, struct defs *defs)
 {
 	struct pw_manager_param *p;
+	uint32_t enum_channels = 0;
 	struct spa_list *device_param_list = pw_manager_object_get_param_list(device);
 	bool monitor = device->u.stream.monitor;
 
@@ -282,32 +283,44 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 	spa_list_for_each(p, device_param_list, link) {
 		const char *group = NULL;
 		switch (p->id) {
-		case SPA_PARAM_PortConfig:
+		case SPA_PARAM_EnumPortConfig:
 		{
-			const struct spa_pod *format = NULL, *iformat = NULL;
+			const struct spa_pod *format = NULL;
+			struct spa_pod *to_free = NULL;
 			struct sample_spec ss = dev_info->ss;
 			struct channel_map map = dev_info->map;
+			bool encoded;
 
 			if (spa_pod_parse_object(p->param,
 				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
-				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
-				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&iformat),
+				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&format),
 				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0) {
 					pw_log_error("cannot parse PortConfig param");
 					continue;
 			}
-			if (!spa_streq(group, device->u.stream.group) ||
-			    (format == NULL && iformat == NULL))
+			if (!spa_streq(group, device->u.stream.group) || format == NULL)
 				continue;
-			if (format == NULL ||
-			    format_parse_param(format, true, &ss, &map, NULL, NULL) < 0)
-				format_parse_param(iformat, true, &ss, &map, NULL, NULL);
-			if (sample_spec_valid(&ss) && channel_map_valid(&map)) {
+
+			if (!spa_pod_is_fixated(format)) {
+				to_free = spa_pod_copy(format);
+				if (to_free == NULL)
+					break;
+				spa_pod_fixate(to_free);
+				format = to_free;
+			}
+
+			format_parse_param(format, &encoded, &ss, &map,
+					defs ? &defs->sample_spec : NULL,
+					defs ? &defs->channel_map : NULL);
+			if (sample_spec_valid(&ss) &&
+			    channel_map_valid(&map) &&
+			    ss.channels > enum_channels) {
 				dev_info->ss = ss;
 				dev_info->map = map;
 				if (dev_info->ss.channels != dev_info->map.channels)
 					dev_info->ss.channels = dev_info->map.channels;
 			}
+			free(to_free);
 			break;
 		}
 		case SPA_PARAM_Props:
@@ -333,6 +346,10 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 		}
 	}
 	if (channel_map_valid(&dev_info->map)) {
+		if (!volume_valid(&dev_info->volume_info.volume)) {
+			dev_info->volume_info = VOLUME_INFO_INIT;
+			volume_make(&dev_info->volume_info.volume, dev_info->map.channels);
+		}
 		if (dev_info->volume_info.volume.channels != dev_info->map.channels)
 			dev_info->volume_info.volume.channels = dev_info->map.channels;
 	}

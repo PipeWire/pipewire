@@ -1214,18 +1214,23 @@ static void stream_param_changed(void *data, uint32_t id, const struct spa_pod *
 	uint8_t buffer[4096];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 	int res;
+	bool encoded;
 
 	if (id != SPA_PARAM_Format || param == NULL)
 		return;
 
-	if ((res = format_parse_param(param, false, &stream->ss, &stream->map, NULL, NULL)) < 0) {
+	if ((res = format_parse_param(param, &encoded, &stream->ss, &stream->map, NULL, NULL)) < 0) {
 		pw_stream_set_error(stream->stream, res, "format not supported");
 		return;
 	}
-
-	pw_log_info("[%s] got format:%s rate:%u channels:%u", stream->client->name,
+	if ((res = format_info_from_param(&stream->format, param, 0)) < 0) {
+		pw_stream_set_error(stream->stream, res, "format not supported");
+		return;
+	}
+	pw_log_info("[%s] got format:%s rate:%u channels:%u %u", stream->client->name,
 			format_id2name(stream->ss.format),
-			stream->ss.rate, stream->ss.channels);
+			stream->ss.rate, stream->ss.channels,
+			stream->format.encoding);
 
 	stream->frame_size = sample_spec_frame_size(&stream->ss);
 	if (stream->frame_size == 0) {

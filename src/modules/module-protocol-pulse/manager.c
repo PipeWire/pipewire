@@ -670,8 +670,7 @@ static void node_update_children(struct object *o)
 	spa_list_for_each(p, param_list, link) {
 		enum spa_direction dir;
 		enum spa_param_port_config_mode mode;
-		bool monitor = false, control = false, valid = false;
-		struct spa_pod *format = NULL;
+		bool monitor = false, valid = false;
 		const char *group = NULL;
 		struct object *c;
 
@@ -685,8 +684,6 @@ static void node_update_children(struct object *o)
 				SPA_PARAM_PORT_CONFIG_direction,	SPA_POD_Id(&dir),
 				SPA_PARAM_PORT_CONFIG_mode,		SPA_POD_Id(&mode),
 				SPA_PARAM_PORT_CONFIG_monitor,		SPA_POD_OPT_Bool(&monitor),
-				SPA_PARAM_PORT_CONFIG_control,		SPA_POD_OPT_Bool(&control),
-				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
 				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0) {
 			pw_log_error("%p: cannot parse PortConfig param", m);
 			continue;

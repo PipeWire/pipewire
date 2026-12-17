@@ -707,8 +707,15 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struc
 			    mode != SPA_PARAM_PORT_CONFIG_MODE_passthrough)
 				return -EINVAL;
 			stream->convert_mode = mode;
-			if (mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough)
-				clear_params(impl, stream, SPA_ID_INVALID, PARAM_FLAG_CONVERT);
+			if (mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough) {
+				clear_params(impl, stream, SPA_PARAM_EnumPortConfig, PARAM_FLAG_CONVERT);
+				clear_params(impl, stream, SPA_PARAM_PortConfig, PARAM_FLAG_CONVERT);
+				clear_params(impl, stream, SPA_PARAM_PropInfo, PARAM_FLAG_CONVERT);
+				clear_params(impl, stream, SPA_PARAM_Props, PARAM_FLAG_CONVERT);
+				clear_params(impl, stream, SPA_PARAM_Tag, PARAM_FLAG_CONVERT);
+				alloc_port(impl, stream, stream->direction, 0);
+				emit_stream_info(impl, stream, true);
+			}
 		}
 		break;
 	}

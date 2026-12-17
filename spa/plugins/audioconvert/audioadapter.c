@@ -90,6 +90,7 @@ struct impl {
 	uint64_t follower_port_flags;
 	int suppress_node_info;
 
+	char group_name[128];
 	struct spa_hook_list hooks;
 	struct spa_callbacks callbacks;
 
@@ -204,6 +205,7 @@ static int convert_enum_port_config(struct impl *this,
 	if (passthrough) {
 		spa_pod_builder_add(builder,
 				SPA_PARAM_PORT_CONFIG_mode, SPA_POD_Id(SPA_PARAM_PORT_CONFIG_MODE_passthrough),
+				SPA_PARAM_PORT_CONFIG_group, SPA_POD_String(this->group_name),
 				0);
 	}
 	if (passthrough && id == SPA_PARAM_PortConfig && format != NULL) {
@@ -2296,6 +2298,7 @@ impl_init(const struct spa_handle_factory *factory,
 	struct impl *this;
 	const char *str;
 	int ret;
+	uint32_t i;
 	struct spa_hook probe_listener;
 
 	spa_return_val_if_fail(factory != NULL, -EINVAL);
@@ -2316,11 +2319,15 @@ impl_init(const struct spa_handle_factory *factory,
 
 	this->ploader = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_PluginLoader);
 
-	if (info == NULL ||
-	    (str = spa_dict_lookup(info, "audio.adapt.follower")) == NULL)
-		return -EINVAL;
+	for (i = 0; info && i < info->n_items; i++) {
+		const char *k = info->items[i].key;
+		const char *s = info->items[i].value;
+		if (spa_streq(k, "audio.adapt.follower"))
+			sscanf(s, "pointer:%p", &this->follower);
+		else if (spa_streq(k, SPA_KEY_PORT_GROUP))
+			spa_scnprintf(this->group_name, sizeof(this->group_name), "%s", s);
+	}
 
-	sscanf(str, "pointer:%p", &this->follower);
 	if (this->follower == NULL)
 		return -EINVAL;
 

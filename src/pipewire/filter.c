@@ -655,6 +655,27 @@ static int impl_enum_params(void *object, int seq, uint32_t id, uint32_t start, 
 	return 0;
 }
 
+static void recalc_flags(struct filter *impl, uint64_t flags)
+{
+	struct stream *s;
+	bool old, new_value = false;
+
+	old = SPA_FLAG_IS_SET(impl->info.flags, flags);
+
+	spa_list_for_each(s, &impl->stream_list, link) {
+		if (s->convert_mode == SPA_PARAM_PORT_CONFIG_MODE_passthrough)
+			continue;
+		if (s->convert_flags & flags) {
+			new_value = true;
+			break;
+		}
+	}
+	if (old != new_value) {
+		SPA_FLAG_UPDATE(impl->info.flags, flags, new_value);
+		impl->info.change_mask |= SPA_NODE_CHANGE_MASK_FLAGS;
+	}
+}
+
 static struct stream *find_stream(struct filter *impl, const char *group)
 {
 	struct stream *s;
@@ -714,6 +735,7 @@ static int impl_set_param(void *object, uint32_t id, uint32_t flags, const struc
 				clear_params(impl, stream, SPA_PARAM_Props, PARAM_FLAG_CONVERT);
 				clear_params(impl, stream, SPA_PARAM_Tag, PARAM_FLAG_CONVERT);
 				alloc_port(impl, stream, stream->direction, 0);
+				recalc_flags(impl, SPA_NODE_FLAG_NEED_CONFIGURE);
 				emit_stream_info(impl, stream, true);
 			}
 		}
@@ -2792,25 +2814,6 @@ static void add_control_dsp_stream_params(struct filter *impl, struct stream *st
 			spa_pod_builder_pop(&b, &f[0]));
 }
 
-static void recalc_flags(struct filter *impl, uint64_t flags)
-{
-	struct stream *s;
-	bool old, need_configure = false;
-
-	old = SPA_FLAG_IS_SET(impl->info.flags, SPA_NODE_FLAG_NEED_CONFIGURE);
-
-	spa_list_for_each(s, &impl->stream_list, link) {
-		if (s->convert_flags & SPA_NODE_FLAG_NEED_CONFIGURE) {
-			need_configure = true;
-			break;
-		}
-	}
-	if (old != need_configure) {
-		SPA_FLAG_UPDATE(impl->info.flags,
-				SPA_NODE_FLAG_NEED_CONFIGURE, need_configure);
-		impl->info.change_mask |= SPA_NODE_CHANGE_MASK_FLAGS;
-	}
-}
 static void copy_convert_params(struct filter *impl, struct stream *s, uint32_t id)
 {
 	spa_auto(spa_pod_dynamic_builder) b = { 0 };

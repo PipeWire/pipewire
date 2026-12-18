@@ -4,6 +4,7 @@ examples = [
   'audio-src-ring',
   'audio-src-ring2',
   'audio-src-filter',
+  'audio-decode-sink',
   'audio-dsp-src',
   'audio-dsp-filter',
   'audio-dsp-sink',
@@ -38,6 +39,7 @@ if not get_option('examples').allowed()
 endif
 
 examples_extra_deps = {
+  'audio-decode-sink': [avcodec_dep, avutil_dep],
   'video-src-fixate': [drm_dep],
   'video-play': [sdl_dep],
   'video-play-reneg': [sdl_dep],

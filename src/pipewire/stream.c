@@ -2205,7 +2205,7 @@ pw_stream_connect(struct pw_stream *stream,
 		pw_properties_set(props, PW_KEY_PORT_GROUP, "stream.0");
 
 	if (impl->report_buffered)
-		pw_properties_set(props, "resample.report-latency", false);
+		pw_properties_set(props, "resample.report-latency", "false");
 
 	if (impl->media_type == SPA_MEDIA_TYPE_audio ||
 	    impl->media_type == SPA_MEDIA_TYPE_video) {

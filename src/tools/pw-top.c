@@ -243,74 +243,78 @@ static void handle_format(struct node *n, const struct spa_pod *param)
 
 	switch(media_type) {
 	case SPA_MEDIA_TYPE_audio:
+	{
+		struct spa_audio_info info = { 0 };
+		if (spa_format_audio_parse(param, &info) < 0)
+			return;
+
 		switch(media_subtype) {
 		case SPA_MEDIA_SUBTYPE_raw:
-		{
-			struct spa_audio_info_raw info = { 0 };
-			if (spa_format_audio_raw_parse(param, &info) >= 0) {
-				snprintf(n->format, sizeof(n->format), "%6.6s %d %d",
-					spa_debug_type_find_short_name(
-						spa_type_audio_format, info.format),
-					info.channels, info.rate);
-			}
+			snprintf(n->format, sizeof(n->format), "%6.6s %d %d",
+				spa_debug_type_find_short_name(
+					spa_type_audio_format, info.info.raw.format),
+				info.info.raw.channels, info.info.raw.rate);
 			break;
-		}
-		case SPA_MEDIA_SUBTYPE_dsd:
-		{
-			struct spa_audio_info_dsd info = { 0 };
-			if (spa_format_audio_dsd_parse(param, &info) >= 0) {
-				snprintf(n->format, sizeof(n->format), "DSD%d %d ",
-					8 * info.rate / 44100, info.channels);
-
-			}
-			break;
-		}
 		case SPA_MEDIA_SUBTYPE_iec958:
-		{
-			struct spa_audio_info_iec958 info = { 0 };
-			if (spa_format_audio_iec958_parse(param, &info) >= 0) {
-				snprintf(n->format, sizeof(n->format), "IEC958 %s %d",
-					spa_debug_type_find_short_name(
-						spa_type_audio_iec958_codec, info.codec),
-					info.rate);
-
-			}
+			snprintf(n->format, sizeof(n->format), "IEC958 %s %d",
+				spa_debug_type_find_short_name(
+					spa_type_audio_iec958_codec, info.info.iec958.codec),
+				info.info.iec958.rate);
+			break;
+		case SPA_MEDIA_SUBTYPE_dsd:
+			snprintf(n->format, sizeof(n->format), "DSD%d %d ",
+				8 * info.info.dsd.rate / 44100, info.info.dsd.channels);
+			break;
+		case SPA_MEDIA_SUBTYPE_mp3:
+			snprintf(n->format, sizeof(n->format), "MP3 %d %d",
+				info.info.mp3.channels, info.info.mp3.rate);
+			break;
+		case SPA_MEDIA_SUBTYPE_aac:
+			snprintf(n->format, sizeof(n->format), "AAC %d %d",
+				info.info.aac.channels, info.info.aac.rate);
+			break;
+		case SPA_MEDIA_SUBTYPE_ac3:
+			snprintf(n->format, sizeof(n->format), "AC3 %d %d",
+				info.info.ac3.channels, info.info.ac3.rate);
+			break;
+		case SPA_MEDIA_SUBTYPE_eac3:
+			snprintf(n->format, sizeof(n->format), "EAC3 %d %d",
+				info.info.eac3.channels, info.info.eac3.rate);
+			break;
+		case SPA_MEDIA_SUBTYPE_truehd:
+			snprintf(n->format, sizeof(n->format), "TRUEHD %d %d",
+				info.info.truehd.channels, info.info.truehd.rate);
+			break;
+		case SPA_MEDIA_SUBTYPE_dts:
+			snprintf(n->format, sizeof(n->format), "DTS %d %d",
+				info.info.dts.channels, info.info.dts.rate);
 			break;
 		}
-		}
 		break;
+	}
 	case SPA_MEDIA_TYPE_video:
+	{
+		struct spa_video_info info = { 0 };
+		if (spa_format_video_parse(param, &info) < 0)
+			return;
+
 		switch(media_subtype) {
 		case SPA_MEDIA_SUBTYPE_raw:
-		{
-			struct spa_video_info_raw info = { 0 };
-			if (spa_format_video_raw_parse(param, &info) >= 0) {
-				snprintf(n->format, sizeof(n->format), "%6.6s %dx%d",
-					spa_debug_type_find_short_name(spa_type_video_format, info.format),
-					info.size.width, info.size.height);
-			}
+			snprintf(n->format, sizeof(n->format), "%6.6s %dx%d",
+				spa_debug_type_find_short_name(spa_type_video_format, info.info.raw.format),
+				info.info.raw.size.width, info.info.raw.size.height);
 			break;
-		}
 		case SPA_MEDIA_SUBTYPE_mjpg:
-		{
-			struct spa_video_info_mjpg info = { 0 };
-			if (spa_format_video_mjpg_parse(param, &info) >= 0) {
-				snprintf(n->format, sizeof(n->format), "MJPG %dx%d",
-					info.size.width, info.size.height);
-			}
+			snprintf(n->format, sizeof(n->format), "MJPG %dx%d",
+				info.info.mjpg.size.width, info.info.mjpg.size.height);
 			break;
-		}
 		case SPA_MEDIA_SUBTYPE_h264:
-		{
-			struct spa_video_info_h264 info = { 0 };
-			if (spa_format_video_h264_parse(param, &info) >= 0) {
-				snprintf(n->format, sizeof(n->format), "H264 %dx%d",
-					info.size.width, info.size.height);
-			}
+			snprintf(n->format, sizeof(n->format), "H264 %dx%d",
+				info.info.h264.size.width, info.info.h264.size.height);
 			break;
-		}
 		}
 		break;
+	}
 	case SPA_MEDIA_TYPE_application:
 		switch(media_subtype) {
 		case SPA_MEDIA_SUBTYPE_control:

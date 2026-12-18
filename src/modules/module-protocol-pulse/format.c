@@ -517,6 +517,15 @@ int format_parse_param(const struct spa_pod *param, bool *encoded,
 {
 	struct spa_audio_info info = { 0 };
 	uint32_t i;
+	spa_autofree struct spa_pod *to_free = NULL;
+
+	if (!spa_pod_is_fixated(param)) {
+		to_free = spa_pod_copy(param);
+		if (to_free == NULL)
+			return -errno;
+		spa_pod_fixate(to_free);
+		param = to_free;
+	}
 
 	if (spa_format_parse(param, &info.media_type, &info.media_subtype) < 0)
 		return -ENOTSUP;

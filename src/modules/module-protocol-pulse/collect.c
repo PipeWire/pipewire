@@ -285,7 +285,7 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 		switch (p->id) {
 		case SPA_PARAM_EnumPortConfig:
 		{
-			const struct spa_pod *format = NULL;
+			const struct spa_pod *format = NULL, *iformat = NULL;
 			struct spa_pod *to_free = NULL;
 			struct sample_spec ss = dev_info->ss;
 			struct channel_map map = dev_info->map;
@@ -293,25 +293,23 @@ static void collect_device_info(struct pw_manager_object *device, struct pw_mana
 
 			if (spa_pod_parse_object(p->param,
 				SPA_TYPE_OBJECT_ParamPortConfig, NULL,
-				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&format),
+				SPA_PARAM_PORT_CONFIG_format,		SPA_POD_OPT_Pod(&format),
+				SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&iformat),
 				SPA_PARAM_PORT_CONFIG_group,		SPA_POD_OPT_String(&group)) < 0) {
 					pw_log_error("cannot parse PortConfig param");
 					continue;
 			}
-			if (!spa_streq(group, device->u.stream.group) || format == NULL)
+			if (!spa_streq(group, device->u.stream.group) || iformat == NULL)
 				continue;
 
-			if (!spa_pod_is_fixated(format)) {
-				to_free = spa_pod_copy(format);
-				if (to_free == NULL)
-					break;
-				spa_pod_fixate(to_free);
-				format = to_free;
-			}
-
-			format_parse_param(format, &encoded, &ss, &map,
+			format_parse_param(iformat, &encoded, &ss, &map,
 					defs ? &defs->sample_spec : NULL,
 					defs ? &defs->channel_map : NULL);
+			if (encoded)
+				format_parse_param(format, &encoded, &ss, &map,
+						defs ? &defs->sample_spec : NULL,
+						defs ? &defs->channel_map : NULL);
+
 			if (sample_spec_valid(&ss) &&
 			    channel_map_valid(&map) &&
 			    ss.channels > enum_channels) {

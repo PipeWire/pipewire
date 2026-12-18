@@ -537,10 +537,9 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 		struct spa_pod_frame f[2];
 		struct spa_audio_info info = { 0 };
 		bool add_format = false, can_convert = false;
+		const struct spa_pod *format = NULL;
 
 		if (filter != NULL) {
-			const struct spa_pod *format = NULL;
-
 			if (spa_pod_parse_object(filter,
 					SPA_TYPE_OBJECT_ParamPortConfig, NULL,
 					SPA_PARAM_PORT_CONFIG_internalFormat,	SPA_POD_OPT_Pod(&format)) < 0)
@@ -570,6 +569,7 @@ static int node_param_enum_port_config(struct impl *this, uint32_t id, uint32_t 
 					memcpy(info.info.raw.position, this->iec958_layout.position,
 							this->iec958_layout.n_channels * sizeof(uint32_t));
 					can_convert = true;
+					format = NULL;
 					break;
 				default:
 					break;
@@ -602,7 +602,10 @@ done:
 		}
 		if (add_format) {
 			spa_pod_builder_prop(b, SPA_PARAM_PORT_CONFIG_format, 0);
-			spa_format_audio_build(b, id, &info);
+			if (format != NULL)
+				spa_pod_builder_primitive(b, format);
+			else
+				spa_format_audio_build(b, id, &info);
 		}
 		*param = spa_pod_builder_pop(b, &f[0]);
 		break;

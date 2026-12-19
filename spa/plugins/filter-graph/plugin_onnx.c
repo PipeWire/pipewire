@@ -460,6 +460,7 @@ static const struct spa_fga_descriptor *onnx_plugin_make_desc(void *plugin, cons
 	const char *val;
 	int len;
 	char key[256];
+	int threads;
 
 	if (spa_json_begin_object(&it[0], name, strlen(name)) <= 0) {
 		spa_log_error(p->log, "onnx: expected object in label");
@@ -468,6 +469,14 @@ static const struct spa_fga_descriptor *onnx_plugin_make_desc(void *plugin, cons
 	if (spa_json_str_object_find(name, strlen(name), "filename", path, sizeof(path)) <= 0) {
 		spa_log_error(p->log, "onnx: could not find filename in label");
 		return NULL;
+	}
+	if ((len = spa_json_object_find(&it[0], "threads", &val)) > 0) {
+		if (spa_json_parse_int(val, len, &threads) <= 0) {
+			spa_log_error(p->log, "onnx:threads requires a number");
+			errno = EINVAL;
+			return NULL;
+		} else
+			CHECK(ort->SetIntraOpNumThreads(p->session_options, threads));
 	}
 
 	desc = calloc(1, sizeof(*desc));

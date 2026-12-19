@@ -158,6 +158,10 @@ struct spa_bt_asha {
 	 * its position on the shared source timeline, not necessarily 0. */
 	bool joined;
 	bool first_packet_pending;
+	/* The first buffer after start must be lined up with the packet grid of
+	 * the shared timeline (once the peer's origin is known), even when its
+	 * sample count happens to match sample_count, as on a new node. */
+	bool align_pending;
 	uint64_t next_time;
 
 	uint64_t blocked_since;
@@ -1112,8 +1116,10 @@ again:
 
 		if (is_asha && b->asha_positioned) {
 			uint64_t samples = b->asha_samples + port->ready_offset / port->frame_size;
-			if (samples != this->sample_count + this->tmp_buffer_used / port->frame_size) {
+			if ((this->asha->align_pending && this->asha->set_timer) ||
+					samples != this->sample_count + this->tmp_buffer_used / port->frame_size) {
 				/* A graph gap cannot complete a packet with old partial PCM. */
+				this->asha->align_pending = false;
 				this->tmp_buffer_used = 0;
 				this->sample_count = samples;
 				if (this->asha->source_epoch_valid) {
@@ -1955,6 +1961,7 @@ static int do_start_transport(struct spa_loop *loop, bool async, uint32_t seq,
 		asha->source_epoch_valid = false;
 		asha->joined = false;
 		asha->first_packet_pending = true;
+		asha->align_pending = true;
 		asha_reset_rate(this);
 		asha->backlog = 0;
 		asha->blocked = false;

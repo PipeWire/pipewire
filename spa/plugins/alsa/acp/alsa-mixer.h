@@ -282,6 +282,7 @@ int pa_alsa_path_set_is_empty(pa_alsa_path_set *s);
 
 struct pa_alsa_device {
     struct acp_device device;
+    uint64_t detected_iec958_codecs;
 
     pa_card *card;
 
@@ -379,9 +380,6 @@ struct pa_alsa_profile {
     bool supported:1;
     bool fallback_input:1;
     bool fallback_output:1;
-    /* ELD LPCM channels are too few, but other SADs have enough */
-    bool lpcm_channels_unconfirmed:1;
-
     char **input_mapping_names;
     char **output_mapping_names;
 

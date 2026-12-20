@@ -2928,19 +2928,12 @@ static void device_add_hw_mute_jack(pa_alsa_ucm_device *device, pa_alsa_jack *ja
     pa_alsa_ucm_device_update_available(device);
 }
 
-/* Only allow layouts with at most as many channels as the ELD sets, which is the maximum, not the actual count,
- * and encoders whose codec the ELD lists */
+/* Match PCM layouts and live encoders to their respective ELD limits. */
 static bool port_allowed(pa_alsa_ucm_port_data *port) {
-    const char *channels, *codecs;
+    const char *channels;
 
-    if (port->encoder) {
-        const char *name = spa_type_audio_iec958_codec_to_short_name(port->encoder->iec958_codec);
-        char codec[32];
-
-        codecs = pa_proplist_gets(port->core_port->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
-        snprintf(codec, sizeof(codec), "\"%s\"", name);
-        return codecs != NULL && strstr(codecs, codec) != NULL;
-    }
+    if (port->encoder)
+        return pa_device_port_supports_encoder(port->core_port, port->encoder);
     if (port->layout_channels == 0)
         return true;
 

@@ -2051,58 +2051,50 @@ int pa_alsa_get_hdmi_eld(snd_hctl_elem_t *elem, pa_hdmi_eld *eld) {
     eld->speakers = elddata[7] & 0x7f;
 
     eld->lpcm_channels = 0;
-    eld->hbr_channels = 0;
     eld->iec958_codecs = 0;
+    memset(eld->channels_48k, 0, sizeof(eld->channels_48k));
 
     for (unsigned i = 0; i < sad_count; i++) {
-        uint8_t *sad = &elddata[20 + mnl + 3 * i];
-	uint8_t lpcm_channels;
-	/* Lowest 3 bits are channel count - 1 */
-	uint8_t channels = (sad[0] & 0x07) + 1;
+        const uint8_t *sad = &elddata[20 + mnl + 3 * i];
+        uint8_t channels = (sad[0] & 0x07) + 1;
+        enum spa_audio_iec958_codec codec;
 
-        /* https://en.wikipedia.org/wiki/Extended_Display_Identification_Data#Audio_Data_Blocks */
         switch ((sad[0] & 0x78) >> 3) {
             case 1:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_PCM;
-		lpcm_channels = channels;
-		if (lpcm_channels > eld->lpcm_channels)
-			eld->lpcm_channels = lpcm_channels;
+                codec = SPA_AUDIO_IEC958_CODEC_PCM;
+                eld->lpcm_channels = SPA_MAX(eld->lpcm_channels, channels);
                 break;
             case 2:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_AC3;
+                codec = SPA_AUDIO_IEC958_CODEC_AC3;
                 break;
             case 3:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_MPEG;
-                break;
             case 4:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_MPEG;
-                break;
             case 5:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_MPEG;
+                codec = SPA_AUDIO_IEC958_CODEC_MPEG;
                 break;
             case 6:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_MPEG2_AAC;
+                codec = SPA_AUDIO_IEC958_CODEC_MPEG2_AAC;
                 break;
             case 7:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_DTS;
+                codec = SPA_AUDIO_IEC958_CODEC_DTS;
                 break;
             case 10:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_EAC3;
+                codec = SPA_AUDIO_IEC958_CODEC_EAC3;
                 break;
             case 11:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_DTSHD;
-		if (channels > eld->hbr_channels)
-			eld->hbr_channels = channels;
+                codec = SPA_AUDIO_IEC958_CODEC_DTSHD;
                 break;
             case 12:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_TRUEHD;
-		if (channels > eld->hbr_channels)
-			eld->hbr_channels = channels;
+                codec = SPA_AUDIO_IEC958_CODEC_TRUEHD;
                 break;
             default:
-                eld->iec958_codecs |= 1ULL << SPA_AUDIO_IEC958_CODEC_UNKNOWN;
+                codec = SPA_AUDIO_IEC958_CODEC_UNKNOWN;
                 break;
         }
+        eld->iec958_codecs |= 1ULL << codec;
+        /* SAD byte 2, bit 2 is 48 kHz. The live encoders use that rate. */
+        if (sad[1] & (1 << 2))
+            eld->channels_48k[codec] = SPA_MAX(eld->channels_48k[codec], channels);
     }
     return 0;
 }

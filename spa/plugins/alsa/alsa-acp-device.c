@@ -848,6 +848,14 @@ static int apply_device_props(struct impl *this, struct acp_device *dev, struct 
 
 			n_codecs = spa_pod_copy_array(&prop->value, SPA_TYPE_Id,
 					codecs, SPA_N_ELEMENTS(codecs));
+			uint64_t detected = acp_device_get_detected_iec958_codecs(dev);
+			if (detected != 0) {
+				uint32_t n = 0;
+				for (uint32_t i = 0; i < n_codecs; i++)
+					if (codecs[i] < 64 && (detected & (1ULL << codecs[i])))
+						codecs[n++] = codecs[i];
+				n_codecs = n;
+			}
 			if (n_codecs != dev->n_codecs ||
 			    memcmp(dev->codecs, codecs, n_codecs * sizeof(uint32_t)) != 0) {
 				memcpy(dev->codecs, codecs, n_codecs * sizeof(uint32_t));
@@ -1037,6 +1045,10 @@ static void card_props_changed(void *data)
 			on_volume_changed(this, d);
 			on_mute_changed(this, d);
 			on_latency_changed(this, d);
+			if (d->flags & ACP_DEVICE_CODECS_CHANGED) {
+				d->flags &= ~ACP_DEVICE_CODECS_CHANGED;
+				on_codecs_changed(this, d);
+			}
 		}
 	}
 
@@ -1131,6 +1143,10 @@ static void card_port_changed(void *data, uint32_t old_index, uint32_t new_index
 	for (i = 0; i < np->n_devices; i++) {
 		struct acp_device *d = np->devices[i];
 
+		if (d->flags & ACP_DEVICE_CODECS_CHANGED) {
+			d->flags &= ~ACP_DEVICE_CODECS_CHANGED;
+			on_codecs_changed(this, d);
+		}
 		if (!(d->flags & ACP_DEVICE_FORMAT_CHANGED))
 			continue;
 		d->flags &= ~ACP_DEVICE_FORMAT_CHANGED;

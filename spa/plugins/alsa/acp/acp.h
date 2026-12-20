@@ -247,6 +247,7 @@ struct acp_device {
 #define ACP_DEVICE_HIDDEN	(1<<5)
 #define ACP_DEVICE_FORMAT_CHANGED	(1<<6)
 #define ACP_DEVICE_ELD_CHANGED	(1<<7)
+#define ACP_DEVICE_CODECS_CHANGED	(1<<8)
 	uint32_t flags;
 
 	const char *name;
@@ -334,6 +335,7 @@ uint32_t acp_card_find_best_profile_index(struct acp_card *card, const char *nam
 int acp_card_set_profile(struct acp_card *card, uint32_t profile_index, uint32_t flags);
 
 uint32_t acp_device_find_best_port_index(struct acp_device *dev, const char *name);
+uint64_t acp_device_get_detected_iec958_codecs(struct acp_device *dev);
 int acp_device_set_port(struct acp_device *dev, uint32_t port_index, uint32_t flags);
 
 const struct acp_encoder *acp_device_get_encoder(struct acp_device *dev);

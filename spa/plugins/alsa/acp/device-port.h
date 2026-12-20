@@ -22,6 +22,8 @@
 #ifndef PULSE_DEVICE_PORT_H
 #define PULSE_DEVICE_PORT_H
 
+#include <spa/param/audio/iec958.h>
+
 #include "compat.h"
 
 #ifdef __cplusplus
@@ -80,6 +82,8 @@ struct pa_device_port {
 	float soft_volume_limit[2];
 
 	pa_proplist *proplist;
+	uint64_t eld_codecs;
+	uint8_t eld_channels_48k[SPA_AUDIO_IEC958_CODEC_DTSHD + 1];
 	pa_hashmap *profiles;
 	pa_dynarray prof;
 
@@ -88,6 +92,14 @@ struct pa_device_port {
 	void (*impl_free)(struct pa_device_port *port);
 	void *user_data;
 };
+
+static inline bool pa_device_port_supports_encoder(const pa_device_port *port,
+		const struct acp_encoder *encoder)
+{
+	return encoder->rate == 48000 &&
+		encoder->iec958_codec < SPA_N_ELEMENTS(port->eld_channels_48k) &&
+		port->eld_channels_48k[encoder->iec958_codec] >= encoder->channels;
+}
 
 #define PA_DEVICE_PORT_DATA(p) (p->user_data);
 

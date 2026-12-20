@@ -27,13 +27,15 @@
 
 #include "compat.h"
 
+#include <spa/param/audio/iec958.h>
+
 typedef struct pa_hdmi_eld pa_hdmi_eld;
 struct pa_hdmi_eld {
     char monitor_name[17];
     uint8_t speakers;
     uint64_t iec958_codecs;
     uint8_t lpcm_channels;
-    uint8_t hbr_channels;
+    uint8_t channels_48k[SPA_AUDIO_IEC958_CODEC_DTSHD + 1];
     char manufacturer[4];
     uint16_t product_id;
     uint64_t port_id;

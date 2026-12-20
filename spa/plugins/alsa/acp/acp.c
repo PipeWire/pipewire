@@ -1045,7 +1045,6 @@ static enum acp_available encoder_profile_available(pa_card *impl,
 {
 	struct acp_card_profile *p = &profile->profile;
 	pa_device_port *port = (pa_device_port *)p->encoder_port;
-	const char *codec, *codecs;
 
 	if (p->encoder == NULL || port == NULL ||
 	    port->port.available == ACP_AVAILABLE_NO)
@@ -1053,45 +1052,54 @@ static enum acp_available encoder_profile_available(pa_card *impl,
 	/* without an ELD (S/PDIF) the supported codecs are unknown */
 	if (port_eld_device(impl, port) < 0)
 		return port->port.available;
-	codecs = pa_proplist_gets(port->proplist,
-			ACP_KEY_IEC958_CODECS_DETECTED);
-	codec = spa_type_audio_iec958_codec_to_short_name(
-			p->encoder->iec958_codec);
-	return contains_string(codecs, codec) ?
+	return pa_device_port_supports_encoder(port, p->encoder) ?
 			ACP_AVAILABLE_YES : ACP_AVAILABLE_NO;
 }
 
-static void update_encoder_profile_available(pa_card *impl,
-		pa_alsa_profile *profile, bool emit)
+static struct acp_card_profile *find_encoder_fallback(struct acp_card_profile *p)
+{
+	pa_device_port *port = (pa_device_port *)p->encoder_port;
+	struct acp_card_profile *candidate, *best = p->encoder_fallback;
+	void *state;
+
+	if (port == NULL || port->port.available == ACP_AVAILABLE_NO)
+		return NULL;
+	if (best != NULL && best->available != ACP_AVAILABLE_NO)
+		return best;
+
+	best = NULL;
+	PA_HASHMAP_FOREACH(candidate, port->profiles, state) {
+		if ((candidate->flags & (ACP_PROFILE_OFF | ACP_PROFILE_PRO |
+				ACP_PROFILE_ENCODER | ACP_PROFILE_HIDDEN)) ||
+		    candidate->available == ACP_AVAILABLE_NO)
+			continue;
+		if (best == NULL || candidate->available > best->available ||
+		    (candidate->available == best->available && candidate->priority > best->priority))
+			best = candidate;
+	}
+	return best;
+}
+
+static void update_encoder_profile_available(pa_card *impl, pa_alsa_profile *profile)
 {
 	struct acp_card_profile *p = &profile->profile;
 	enum acp_available old = p->available;
 	enum acp_available available = encoder_profile_available(impl, profile);
-	pa_device_port *port = (pa_device_port *)p->encoder_port;
 
 	if (old == available)
 		return;
 	profile_set_available(impl, p->index, available, false);
 
-	if (available == ACP_AVAILABLE_NO &&
-	    impl->card.active_profile_index == p->index &&
-	    port != NULL && port->port.available != ACP_AVAILABLE_NO &&
-	    p->encoder_fallback != NULL)
-		acp_card_set_profile(&impl->card, p->encoder_fallback->index, 0);
+	if (available == ACP_AVAILABLE_NO && impl->card.active_profile_index == p->index) {
+		struct acp_card_profile *fallback = find_encoder_fallback(p);
 
-	if (emit && impl->events && impl->events->profile_available)
+		if (fallback != NULL)
+			acp_card_set_profile(&impl->card, fallback->index, 0);
+	}
+
+	if (impl->events && impl->events->profile_available)
 		impl->events->profile_available(impl->user_data, p->index,
 				old, available);
-}
-
-static void update_encoder_profiles_available(pa_card *impl, bool emit)
-{
-	pa_alsa_profile *profile;
-	void *state;
-
-	PA_HASHMAP_FOREACH(profile, impl->profiles, state)
-		if (profile->profile.flags & ACP_PROFILE_ENCODER)
-			update_encoder_profile_available(impl, profile, emit);
 }
 
 struct temp_port_avail {
@@ -1145,12 +1153,8 @@ static void update_profile_availabilities(pa_card *impl)
 		pa_device_port *port;
 		void *state2;
 
-		if (profile->profile.flags & ACP_PROFILE_OFF)
+		if (profile->profile.flags & (ACP_PROFILE_OFF | ACP_PROFILE_ENCODER))
 			continue;
-		if (profile->profile.flags & ACP_PROFILE_ENCODER) {
-			update_encoder_profile_available(impl, profile, true);
-			continue;
-		}
 
 		PA_HASHMAP_FOREACH(port, impl->ports, state2) {
 			if (!pa_hashmap_get(port->profiles, profile->profile.name))
@@ -1208,9 +1212,6 @@ input_port_found:
 		/* If hardware re-probe found this profile unsupported, force unavailable */
 		if (!(profile->profile.flags & ACP_PROFILE_PRO) && !profile->supported)
 			available = ACP_AVAILABLE_NO;
-		/* Mark as unknown if the LPCM channels are unconfirmed */
-		else if (profile->lpcm_channels_unconfirmed && available == ACP_AVAILABLE_YES)
-			available = ACP_AVAILABLE_UNKNOWN;
 
 		if (profile->profile.index == impl->card.active_profile_index)
 			active_available = available;
@@ -1223,6 +1224,10 @@ input_port_found:
 		    ACP_PROFILE_ENCODER))
 		profile_set_available(impl, impl->card.active_profile_index,
 				active_available, true);
+
+	PA_HASHMAP_FOREACH(profile, impl->profiles, state)
+		if (profile->profile.flags & ACP_PROFILE_ENCODER)
+			update_encoder_profile_available(impl, profile);
 }
 
 static int report_jack_state(snd_mixer_elem_t *melem, unsigned int mask)
@@ -1411,24 +1416,36 @@ static void acp_iec958_codec_mask_to_json(uint64_t codecs, char *buf, size_t max
 		spa_strbuf_append(&b, "]");
 }
 
-static size_t iec958_codecs_from_json(const char *str, uint32_t *codecs, size_t max_codecs)
+static uint64_t device_detected_iec958_codecs(pa_alsa_device *dev)
 {
-	struct spa_json it;
-	char v[256];
-	size_t n_codecs = 0;
+	if (dev->active_port != NULL)
+		return dev->active_port->eld_codecs;
+	if (dev->device.n_ports == 1)
+		return ((pa_device_port *)dev->device.ports[0])->eld_codecs;
+	return 0;
+}
 
-	if (spa_json_begin_array_relax(&it, str, strlen(str)) <= 0)
-		return 0;
+uint64_t acp_device_get_detected_iec958_codecs(struct acp_device *dev)
+{
+	return device_detected_iec958_codecs((pa_alsa_device *)dev);
+}
 
-	while (spa_json_get_string(&it, v, sizeof(v)) > 0) {
-		uint32_t type = spa_type_audio_iec958_codec_from_short_name(v);
-		if (type != SPA_AUDIO_IEC958_CODEC_UNKNOWN)
-			codecs[n_codecs++] = type;
-		if (n_codecs >= max_codecs)
-			break;
+static void device_update_eld_codecs(pa_alsa_device *dev)
+{
+	uint64_t codecs = device_detected_iec958_codecs(dev);
+	struct acp_device *d = &dev->device;
+	uint32_t i;
+
+	if (codecs == dev->detected_iec958_codecs)
+		return;
+
+	dev->detected_iec958_codecs = codecs;
+	d->n_codecs = 0;
+	for (i = 1; i <= SPA_AUDIO_IEC958_CODEC_DTSHD; i++) {
+		if (codecs & (1ULL << i))
+			d->codecs[d->n_codecs++] = i;
 	}
-
-	return n_codecs;
+	d->flags |= ACP_DEVICE_CODECS_CHANGED;
 }
 
 static bool update_port_eld(pa_device_port *p, const pa_hdmi_eld *eld)
@@ -1467,6 +1484,12 @@ static bool update_port_eld(pa_device_port *p, const pa_hdmi_eld *eld)
 		pa_proplist_sets(p->proplist, ACP_KEY_HDMI_PORT_ID, port_id);
 	}
 
+	if (memcmp(p->eld_channels_48k, eld->channels_48k, sizeof(p->eld_channels_48k)) != 0) {
+		memcpy(p->eld_channels_48k, eld->channels_48k, sizeof(p->eld_channels_48k));
+		changed = true;
+	}
+
+	p->eld_codecs = eld->iec958_codecs;
 	old_iec958_codec_list = pa_proplist_gets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
 	if (eld->iec958_codecs == 0) {
 		changed |= old_iec958_codec_list != NULL;
@@ -1586,8 +1609,13 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 		found = true;
 		if (update_port_eld(p, &eld)) {
 			changed = true;
-			for (uint32_t i = 0; i < p->port.n_devices; i++)
-				p->port.devices[i]->flags |= ACP_DEVICE_ELD_CHANGED;
+			for (uint32_t i = 0; i < p->port.n_devices; i++) {
+				struct acp_device *d = p->port.devices[i];
+
+				d->flags |= ACP_DEVICE_ELD_CHANGED;
+				if (d->flags & ACP_DEVICE_ACTIVE)
+					device_update_eld_codecs((pa_alsa_device *)d);
+			}
 		}
 		if (impl->use_ucm) {
 			pa_alsa_ucm_port_data *data = PA_DEVICE_PORT_DATA(p);
@@ -1601,14 +1629,11 @@ static int hdmi_eld_changed(snd_mixer_elem_t *melem, unsigned int mask)
 
 	if (ucm_device)
 		pa_alsa_ucm_device_update_ports(ucm_device);
-	update_encoder_profiles_available(impl, mask != 0);
-
-	if (changed && mask != 0 && impl->events && impl->events->props_changed)
-		impl->events->props_changed(impl->user_data);
-
 	if (changed) {
 		pa_alsa_profile_set_recheck_hdmi_eld(impl->profile_set, impl->card.index, device, &eld);
 		update_profile_availabilities(impl);
+		if (mask != 0 && impl->events && impl->events->props_changed)
+			impl->events->props_changed(impl->user_data);
 	}
 
 	return 0;
@@ -2291,17 +2316,8 @@ static int device_enable(pa_card *impl, pa_alsa_mapping *mapping, pa_alsa_device
 	else
 		dev->muted = false;
 
-	state = NULL;
-	while ((p = pa_hashmap_iterate(dev->ports, &state, NULL))) {
-		const char *codecs = pa_proplist_gets(p->proplist, ACP_KEY_IEC958_CODECS_DETECTED);
-		if (codecs) {
-			dev->device.n_codecs = iec958_codecs_from_json(codecs, dev->device.codecs,
-									   ACP_N_ELEMENTS(dev->device.codecs));
-		}
-
-		if (codecs)
-			break;
-	}
+	device_update_eld_codecs(dev);
+	dev->device.flags &= ~ACP_DEVICE_CODECS_CHANGED;
 
 	return 0;
 }
@@ -2816,6 +2832,7 @@ int acp_device_set_port(struct acp_device *dev, uint32_t port_index, uint32_t fl
 	if (old)
 		old->port.flags &= ~(ACP_PORT_ACTIVE | ACP_PORT_SAVE);
 	d->active_port = p;
+	device_update_eld_codecs(d);
 
 	if (impl->use_ucm) {
 		pa_alsa_ucm_port_data *data;

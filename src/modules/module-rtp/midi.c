@@ -33,10 +33,12 @@ static int parse_varlen(uint8_t *p, uint32_t avail, uint32_t *result)
 	return -EINVAL;
 }
 
+/* The size of the MIDI command at p, as RTP-MIDI carries it (RFC 6295 3):
+ * plain MIDI 1.0 bytes, nothing length-prefixed as in a MIDI file. */
 static int get_midi_size(uint8_t *p, uint32_t avail)
 {
 	int size;
-	uint32_t offs = 0, value;
+	uint32_t offs = 0;
 
 	if (avail < 1)
 		return -EINVAL;
@@ -50,17 +52,25 @@ static int get_midi_size(uint8_t *p, uint32_t avail)
 		break;
 	case 0xf0:
 	case 0xf7:
-		while (++offs < avail) {
-			if (p[offs] == 0xf0 || p[offs] == 0xf7)
-				return offs+1;
+		/* SysEx, whole or a segment (a continuing one starts with F7): up to
+		 * and including the next F7 (its end), F0 (more segments follow) or
+		 * F4 (cancelled) */
+		for (; offs < avail; offs++) {
+			if (p[offs] == 0xf0 || p[offs] == 0xf7 || p[offs] == 0xf4)
+				return offs + 1;
 		}
 		return -EINVAL;
-	case 0xff:
-		if ((size = parse_varlen(&p[offs], avail - offs, &value)) < 0)
-			return size;
-		if (value > (unsigned int)(INT_MAX - size - 1))
-			return -EINVAL;
-		size += (int)value + 1;
+	case 0xf1:
+	case 0xf3:
+		size = 2;
+		break;
+	case 0xf2:
+		size = 3;
+		break;
+	case 0xf6:
+	case 0xf8 ... 0xff:
+		/* tune request, real-time (clock, start, stop, ...), reset */
+		size = 1;
 		break;
 	default:
 		return -EINVAL;

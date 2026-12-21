@@ -635,9 +635,11 @@ error_onnx:
 	ort->ReleaseStatus(status);
 
 error:
-	if (desc != NULL && desc->session)
-		ort->ReleaseSession(desc->session);
-	onnx_free(&desc->desc);
+	if (desc != NULL) {
+		if (desc->session)
+			ort->ReleaseSession(desc->session);
+		onnx_free(&desc->desc);
+	}
 	return NULL;
 }
 

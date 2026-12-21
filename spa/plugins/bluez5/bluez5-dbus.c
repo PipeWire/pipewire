@@ -6096,7 +6096,7 @@ static DBusHandlerResult object_manager_handler_bap(DBusConnection *c, DBusMessa
 
 static int append_le_service_data(struct spa_bt_monitor *monitor, DBusMessageIter *iter)
 {
-	struct bap_ascs_adv *adv;
+	spa_autofree struct bap_ascs_adv *adv = NULL;
 	int adv_len;
 	struct ltv_writer writer;
 	DBusMessageIter array_it;

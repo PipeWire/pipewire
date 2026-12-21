@@ -451,7 +451,7 @@ static const struct spa_fga_descriptor *onnx_plugin_make_desc(void *plugin, cons
 {
 	OrtStatus *status;
 	struct plugin *p = (struct plugin *)plugin;
-	struct descriptor *desc;
+	struct descriptor *desc = NULL;
 	size_t i, j, n_inputs, n_outputs;
 	OrtTypeInfo *tinfo;
 	const OrtTensorTypeAndShapeInfo *tt;
@@ -635,7 +635,7 @@ error_onnx:
 	ort->ReleaseStatus(status);
 
 error:
-	if (desc->session)
+	if (desc != NULL && desc->session)
 		ort->ReleaseSession(desc->session);
 	onnx_free(&desc->desc);
 	return NULL;

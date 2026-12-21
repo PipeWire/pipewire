@@ -64,7 +64,7 @@ extern struct spa_handle_factory spa_filter_graph_factory;
  *     filter.graph = {
  *         nodes = [
  *             {
- *                 type = <ladspa | lv2 | builtin | sofa>
+ *                 type = <ladspa | lv2 | builtin | sofa | ebur128 | onnx | ffmpeg>
  *                 name = <name>
  *                 plugin = <plugin>
  *                 label = <label>
@@ -97,7 +97,7 @@ extern struct spa_handle_factory spa_filter_graph_factory;
  * Nodes describe the processing filters in the graph. Use a tool like lv2ls
  * or listplugins to get a list of available plugins, labels and the port names.
  *
- * - `type` is one of `ladspa`, `lv2`, `builtin`, `sofa`, `ebur128` of `ffmpeg`.
+ * - `type` is one of `ladspa`, `lv2`, `builtin`, `sofa`, `ebur128`, `onnx` or `ffmpeg`.
  * - `name` is the name for this node, you might need this later to refer to this node
  *    and its ports when setting controls or making links.
  * - `plugin` is the type specific plugin name.
@@ -107,12 +107,13 @@ extern struct spa_handle_factory spa_filter_graph_factory;
  *       `.so`. Note that this makes it impossible to load plugins from outside of the
  *       $LADSPA_PATH for security reasons.
  *    - For LV2, this is the plugin URI obtained with lv2ls.
- *    - For builtin, sofa and ebur128 this is ignored
+ *    - For builtin, sofa, ebur128 and onnx this is ignored
  *    - For ffmpeg this should be filtergraph
  * - `label` is the type specific filter inside the plugin.
  *    - For LADSPA this is the label
  *    - For LV2 this is unused
  *    - For builtin, sofa and ebur128 this is the name of the filter to use
+ *    - For onnx this specifies the model to use
  *    - For ffmpeg this is an FFMpeg filtergraph description
  *
  * - `config` contains a filter specific configuration section. Some plugins need
@@ -966,6 +967,7 @@ extern struct spa_handle_factory spa_filter_graph_factory;
  *             name   = onnx
  *             label = {
  *                 filename = "..."
+ *                 threads = 1
  *                 blocksize = 512
  *                 input-tensors = {
  *                     "<name>" = {
@@ -993,6 +995,7 @@ extern struct spa_handle_factory spa_filter_graph_factory;
  * The label must contain an object with the configuration of the plugin.
  *
  * - `filename` the ONNX model to load. It must point to an existing onnx file.
+ * - `threads` set the number of threads to use
  * - `blocksize` the number of samples to give to the model. This depends on the model
  *               and the input/output tensor sizes.
  * - `input-tensors` an object of input tensors of the model and how they should be
@@ -1032,6 +1035,7 @@ extern struct spa_handle_factory spa_filter_graph_factory;
  *             name = onnx
  *             label = {
  *                 filename = "/home/wim/src/silero-vad/src/silero_vad/data/silero_vad.onnx"
+ *                 threads = 2
  *                 blocksize = 512
  *                 input-tensors = {
  *                     "input" = {
@@ -1196,7 +1200,7 @@ static const struct spa_dict_item module_props[] = {
 				"filter.graph = [ "
 				"    nodes = [ "
 				"        { "
-				"          type = <ladspa | lv2 | builtin | sofa> "
+				"          type = <ladspa | lv2 | builtin | sofa | ebur128 | onnx | ffmpeg> "
 				"          name = <name> "
 				"          plugin = <plugin> "
 				"          label = <label> "

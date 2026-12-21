@@ -134,7 +134,7 @@ static int handle_memblock(struct client *client, struct message *msg)
 		goto finish;
 	}
 
-	filled = spa_ringbuffer_get_write_index(&stream->ring, &index);
+	filled = stream_get_write_index(stream, &index);
 	pw_log_trace("new block %p %p/%u filled:%d index:%d flags:%02x offset:%" PRIu64,
 		     msg, msg->data, msg->length, filled, index, flags, offset);
 
@@ -180,13 +180,9 @@ static int handle_memblock(struct client *client, struct message *msg)
 
 	/* always write data to ringbuffer, we expect the other side
 	 * to recover */
-	spa_ringbuffer_write_data(&stream->ring,
-			stream->buffer, stream->bufsize,
-			index % stream->bufsize,
-			msg->data,
-			SPA_MIN(msg->length, stream->bufsize));
+	stream_write_data(stream, index, msg->data, msg->length);
 	index += msg->length;
-	spa_ringbuffer_write_update(&stream->ring, index);
+	stream_write_update(stream, index);
 
 	stream->write_index += msg->length;
 	stream->requested -= msg->length;

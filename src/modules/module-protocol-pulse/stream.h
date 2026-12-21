@@ -131,4 +131,12 @@ int stream_update_minreq(struct stream *stream, uint32_t minreq);
 int stream_send_moved(struct stream *stream, uint32_t peer_index, const char *peer_name);
 int stream_update_tag_param(struct stream *stream);
 
+int32_t stream_get_write_index(struct stream *stream, uint32_t *index);
+void stream_write_data(struct stream *stream, uint32_t index, const void *data, uint32_t len);
+void stream_write_update(struct stream *stream, uint32_t index);
+
+int32_t stream_get_read_index(struct stream *stream, uint32_t *index);
+void stream_read_data(struct stream *stream, uint32_t index, void *data, uint32_t len);
+void stream_read_update(struct stream *stream, uint32_t index);
+
 #endif /* PULSER_SERVER_STREAM_H */

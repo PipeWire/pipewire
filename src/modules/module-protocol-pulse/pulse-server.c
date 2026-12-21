@@ -1346,7 +1346,7 @@ do_process_done(struct spa_loop *loop,
 		struct message *msg;
 		stream->write_index += pd->write_inc;
 
-		avail = spa_ringbuffer_get_read_index(&stream->ring, &index);
+		avail = stream_get_read_index(stream, &index);
 
 		if (!spa_list_is_empty(&client->out_messages)) {
 			/* Try to flush the pending messages first. A control
@@ -1401,10 +1401,7 @@ do_process_done(struct spa_loop *loop,
 					break;
 				}
 
-				spa_ringbuffer_read_data(&stream->ring,
-						stream->buffer, stream->bufsize,
-						index % stream->bufsize,
-						msg->data, towrite);
+				stream_read_data(stream, index, msg->data, towrite);
 
 				client_queue_message(client, msg);
 
@@ -1412,7 +1409,7 @@ do_process_done(struct spa_loop *loop,
 				avail -= towrite;
 				stream->read_index += towrite;
 			}
-			spa_ringbuffer_read_update(&stream->ring, index);
+			stream_read_update(stream, index);
 		}
 	}
 	return 0;
@@ -1448,7 +1445,7 @@ static void stream_process(void *data)
 	spa_zero(pd);
 
 	if (stream->direction == PW_DIRECTION_OUTPUT) {
-		int32_t avail = spa_ringbuffer_get_read_index(&stream->ring, &index);
+		int32_t avail = stream_get_read_index(stream, &index);
 		bool empty = false;
 
 		minreq = buffer->requested * stream->frame_size;
@@ -1474,17 +1471,14 @@ static void stream_process(void *data)
 			if ((stream->attr.prebuf == 0 || do_flush) && !stream->corked) {
 				if (avail > 0) {
 					avail = SPA_MIN((uint32_t)avail, size);
-					spa_ringbuffer_read_data(&stream->ring,
-						stream->buffer, stream->bufsize,
-						index % stream->bufsize,
-						p, avail);
+					stream_read_data(stream, index, p, avail);
 					empty = false;
 				}
 				if (-avail < INT32_MAX - (int32_t)size)
 					index += size;
 				pd.read_inc = size;
 
-				spa_ringbuffer_read_update(&stream->ring, index);
+				stream_read_update(stream, index);
 
 				pd.playing_for = size;
 			}
@@ -1506,14 +1500,11 @@ static void stream_process(void *data)
 			size = SPA_MIN(d->maxsize, (uint32_t)avail);
 			size = SPA_MIN(size, minreq);
 
-			spa_ringbuffer_read_data(&stream->ring,
-					stream->buffer, stream->bufsize,
-					index % stream->bufsize,
-					p, size);
+			stream_read_data(stream, index, p, size);
 
 			index += size;
 			pd.read_inc += size;
-			spa_ringbuffer_read_update(&stream->ring, index);
+			stream_read_update(stream, index);
 
 			pd.playing_for = size;
 			pd.underrun = false;
@@ -1524,7 +1515,7 @@ static void stream_process(void *data)
 		SPA_FLAG_UPDATE(d->chunk->flags, SPA_CHUNK_FLAG_EMPTY, empty);
 		buffer->size = size / stream->frame_size;
 	} else  {
-		int32_t filled = spa_ringbuffer_get_write_index(&stream->ring, &index);
+		int32_t filled = stream_get_write_index(stream, &index);
 
 		offs = SPA_MIN(d->chunk->offset, d->maxsize);
 		size = SPA_MIN(d->chunk->size, d->maxsize - offs);
@@ -1546,16 +1537,12 @@ static void stream_process(void *data)
 					size, stream->attr.maxlength);
 		}
 
-		spa_ringbuffer_write_data(&stream->ring,
-				stream->buffer, stream->bufsize,
-				index % stream->bufsize,
-				SPA_PTROFF(p, offs, void),
-				SPA_MIN(size, stream->bufsize));
+		stream_write_data(stream, index, SPA_PTROFF(p, offs, void), size);
 
 		if (filled < INT32_MAX - (int32_t)size)
 			index += size;
 		pd.write_inc = size;
-		spa_ringbuffer_write_update(&stream->ring, index);
+		stream_write_update(stream, index);
 	}
 	pw_stream_queue_buffer(stream->stream, buffer);
 

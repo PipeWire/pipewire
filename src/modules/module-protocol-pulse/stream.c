@@ -518,3 +518,37 @@ int stream_update_tag_param(struct stream *stream)
 	spa_pod_dynamic_builder_clean(&b);
 	return 0;
 }
+
+int32_t stream_get_write_index(struct stream *stream, uint32_t *index)
+{
+	return spa_ringbuffer_get_write_index(&stream->ring, index);
+}
+void stream_write_data(struct stream *stream, uint32_t index, const void *data, uint32_t len)
+{
+	spa_ringbuffer_write_data(&stream->ring,
+			stream->buffer, stream->bufsize,
+			index % stream->bufsize,
+			data,
+			SPA_MIN(len, stream->bufsize));
+}
+
+void stream_write_update(struct stream *stream, uint32_t index)
+{
+	spa_ringbuffer_write_update(&stream->ring, index);
+}
+
+int32_t stream_get_read_index(struct stream *stream, uint32_t *index)
+{
+	return spa_ringbuffer_get_read_index(&stream->ring, index);
+}
+void stream_read_data(struct stream *stream, uint32_t index, void *data, uint32_t len)
+{
+	spa_ringbuffer_read_data(&stream->ring,
+		stream->buffer, stream->bufsize,
+		index % stream->bufsize,
+		data, len);
+}
+void stream_read_update(struct stream *stream, uint32_t index)
+{
+	spa_ringbuffer_read_update(&stream->ring, index);
+}

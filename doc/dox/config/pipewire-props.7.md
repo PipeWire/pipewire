@@ -1319,6 +1319,16 @@ bluez5.bcast_source.config = [
 ```
 \endparblock
 
+@PAR@ monitor-prop  bluez5.bap.qos = null	# array of string
+List of LC3 QoS preset names (BAP v1.0.1 Table 5.2, e.g. `16_2_1`) allowed
+for BAP unicast and broadcast. For the unicast client role only the listed presets
+are considered when selecting a configuration. For the server role the advertised
+capabilities are limited to what the listed presets need, intersected with
+`bluez5.bap-server-capabilities.*`; if no listed preset is compatible,
+no capabilities are advertised. For broadcast, a BIS `qos_preset` not in the list
+is rejected. Unknown names are ignored with a warning.
+Example: `bluez5.bap.qos = [ 16_2_1 48_2_1 ]`
+
 @PAR@ monitor-prop  bluez5.bap-server-capabilities.rates		# Array of integers
 Supported sampling frequencies for the LC3 codec (default: all).
 Possible values:

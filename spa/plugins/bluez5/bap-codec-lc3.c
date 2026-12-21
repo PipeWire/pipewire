@@ -51,6 +51,7 @@ struct settings {
 	bool sink;
 	bool duplex;
 	char *qos_name;
+	char *qos_list;
 	int retransmission;
 	int latency;
 	int64_t delay;
@@ -304,6 +305,70 @@ static uint8_t parse_channel_counts(const char *str)
 	return channel_counts;
 }
 
+static const struct bap_qos *find_bap_qos(const char *name)
+{
+	SPA_FOR_EACH_ELEMENT_VAR(bap_qos_configs, c) {
+		if (spa_streq(c->name, name))
+			return c;
+	}
+	return NULL;
+}
+
+static bool qos_list_contains(const char *list, const char *name)
+{
+	struct spa_json it;
+	char buf[32];
+
+	if (spa_json_begin_array_relax(&it, list, strlen(list)) <= 0)
+		return false;
+
+	while (spa_json_get_string(&it, buf, sizeof(buf)) > 0) {
+		if (spa_streq(buf, name))
+			return true;
+	}
+	return false;
+}
+
+/* Restrict the advertised capabilities to the presets in the bluez5.bap.qos list */
+static bool restrict_caps_to_qos_list(const char *list, uint16_t *rate_mask,
+		uint8_t *duration_mask, uint16_t *framelen_min, uint16_t *framelen_max)
+{
+	struct spa_json it;
+	char buf[32];
+	uint16_t rates = 0, framelen_lo = UINT16_MAX, framelen_hi = 0;
+	uint8_t durations = 0;
+
+	if (spa_json_begin_array_relax(&it, list, strlen(list)) <= 0)
+		return false;
+
+	while (spa_json_get_string(&it, buf, sizeof(buf)) > 0) {
+		const struct bap_qos *c = find_bap_qos(buf);
+
+		if (c == NULL) {
+			spa_log_warn(log_, "unknown LC3 QoS preset in bluez5.bap.qos: %s", buf);
+			continue;
+		}
+		if (!(get_rate_mask(c->rate) & *rate_mask) ||
+		    !(get_duration_mask(c->frame_duration) & *duration_mask) ||
+		    c->framelen < *framelen_min || c->framelen > *framelen_max)
+			continue;
+
+		rates |= get_rate_mask(c->rate);
+		durations |= get_duration_mask(c->frame_duration);
+		framelen_lo = SPA_MIN(framelen_lo, c->framelen);
+		framelen_hi = SPA_MAX(framelen_hi, c->framelen);
+	}
+
+	if (!rates)
+		return false;
+
+	*rate_mask = rates;
+	*duration_mask = durations;
+	*framelen_min = framelen_lo;
+	*framelen_max = framelen_hi;
+	return true;
+}
+
 static int codec_fill_caps(const struct media_codec *codec, uint32_t flags,
 		const struct spa_dict *settings, uint8_t caps[A2DP_MAX_CAPS_SIZE])
 {
@@ -339,6 +404,12 @@ static int codec_fill_caps(const struct media_codec *codec, uint32_t flags,
 	if (settings && (str = spa_dict_lookup(settings, "bluez5.bap-server-capabilities.max_frames")))
 		if (spa_atou32(str, &value, 0))
 			max_frames = value;
+
+	if (settings && (str = spa_dict_lookup(settings, "bluez5.bap.qos")) &&
+	    !restrict_caps_to_qos_list(str, &rate_mask, &duration_mask, &framelen_min, &framelen_max)) {
+		spa_log_warn(log_, "no preset in bluez5.bap.qos is compatible with bluez5.bap-server-capabilities");
+		return -EINVAL;
+	}
 
 	framelen[0] = htobs(framelen_min);
 	framelen[1] = htobs(framelen_max);
@@ -473,6 +544,9 @@ static bool select_bap_qos(struct bap_qos *conf,
 		/* Check if custom QoS settings are configured. If so, we check if
 		 * the configured settings are compatible with unicast server
 		 */
+		if (s->qos_list && !qos_list_contains(s->qos_list, c.name))
+			continue;
+
 		if (spa_streq(c.name, s->qos_name))
 			c.priority = UINT_MAX;
 		else if (c.priority < conf->priority)
@@ -850,6 +924,9 @@ static void parse_settings(struct settings *s, const struct spa_dict *settings,
 	if ((str = spa_dict_lookup(settings, "bluez5.bap.preset")))
 		s->qos_name = strdup(str);
 
+	if ((str = spa_dict_lookup(settings, "bluez5.bap.qos")))
+		s->qos_list = strdup(str);
+
 	if ((str = spa_dict_lookup(settings, "bluez5.bap.force-target-latency")))
 		s->force_target_latency = strdup(str);
 
@@ -900,6 +977,7 @@ static void free_config_data(struct config_data *d)
 	if (!d)
 		return;
 	free(d->settings.qos_name);
+	free(d->settings.qos_list);
 	free(d->settings.force_target_latency);
 	free(d);
 }
@@ -1184,6 +1262,8 @@ static int codec_get_qos(const struct media_codec *codec,
 		/* shouldn't happen: select_config should pick existing one */
 		spa_log_error(log_, "no QoS settings found");
 		return -EINVAL;
+	} else {
+		spa_log_debug(log_, "selected QoS preset: %s", bap_qos.name);
 	}
 
 	if (endpoint_qos->framing == 0x01)
@@ -1516,6 +1596,7 @@ static int codec_get_bis_config(const struct media_codec *codec, uint8_t *caps,
 	int i, ret;
 	struct ltv_writer writer = LTV_WRITER(caps, *caps_size);
 	const struct bap_qos *preset = NULL;
+	const char *qos_list = NULL;
 
 	uint32_t retransmissions = 0;
 	uint8_t rtn_manual_set = 0;
@@ -1536,6 +1617,14 @@ static int codec_get_bis_config(const struct media_codec *codec, uint8_t *caps,
 			if (spa_streq(settings->items[i].key, "retransmissions")) {
 				spa_atou32(settings->items[i].value, &retransmissions, 0);
 				rtn_manual_set = 1;
+			}
+		}
+
+		if ((qos_list = spa_dict_lookup(settings, "bluez5.bap.qos")) != NULL) {
+			if (!qos_list_contains(qos_list, preset_name)) {
+				spa_log_error(log_, "preset %s not in bluez5.bap.qos list %s",
+						preset_name, qos_list);
+				return -EINVAL;
 			}
 		}
 	}

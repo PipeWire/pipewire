@@ -1317,6 +1317,7 @@ static DBusHandlerResult select_properties(struct spa_bt_monitor *monitor,
 	const char *err_msg = "Unknown error";
 	struct spa_dict settings;
 	struct spa_dict_item setting_items[128];
+	const char *qos_list;
 	unsigned int i, j;
 
 	const char *endpoint_path = NULL;
@@ -1414,6 +1415,10 @@ static DBusHandlerResult select_properties(struct spa_bt_monitor *monitor,
 	if (ep->device->settings)
 		for (j = 0; j < ep->device->settings->n_items && i < SPA_N_ELEMENTS(setting_items); ++i, ++j)
 			setting_items[i] = ep->device->settings->items[j];
+	/* Device settings take precedence as they come first in the lookup */
+	if ((qos_list = spa_dict_lookup(&monitor->global_settings, "bluez5.bap.qos")) &&
+	    i < SPA_N_ELEMENTS(setting_items))
+		setting_items[i++] = SPA_DICT_ITEM_INIT("bluez5.bap.qos", qos_list);
 	settings = SPA_DICT_INIT(setting_items, i);
 
 	conf_size = codec->select_config(codec, 0, ep->capabilities, ep->capabilities_len,
@@ -6629,7 +6634,8 @@ static void configure_bis(struct spa_bt_monitor *monitor,
 	struct bap_codec_qos qos;
 	struct spa_bt_metadata *metadata_entry;
 	struct spa_dict settings;
-	struct spa_dict_item setting_items[4];
+	struct spa_dict_item setting_items[5];
+	const char *qos_list;
 	uint32_t n_items = 0;
 	char channel_allocation[64] = {0};
 	char retransmissions[3] = {0};
@@ -6678,6 +6684,8 @@ static void configure_bis(struct spa_bt_monitor *monitor,
 
 	setting_items[n_items++] = SPA_DICT_ITEM_INIT("preset", bis->qos_preset);
 	setting_items[n_items++] = SPA_DICT_ITEM_INIT("channel_allocation", channel_allocation);
+	if ((qos_list = spa_dict_lookup(&monitor->global_settings, "bluez5.bap.qos")))
+		setting_items[n_items++] = SPA_DICT_ITEM_INIT("bluez5.bap.qos", qos_list);
 
 	settings = SPA_DICT_INIT(setting_items, n_items);
 

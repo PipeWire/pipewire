@@ -9,8 +9,8 @@ msgstr ""
 "Project-Id-Version: PipeWire master\n"
 "Report-Msgid-Bugs-To: https://gitlab.freedesktop.org/pipewire/pipewire/-/"
 "issues\n"
-"POT-Creation-Date: 2026-06-24 16:59+0000\n"
-"PO-Revision-Date: 2026-07-03 19:11+0200\n"
+"POT-Creation-Date: 2026-12-18 10:33+0000\n"
+"PO-Revision-Date: 2026-12-21 09:02+0100\n"
 "Last-Translator: Martin Srebotnjak <miles@filmsi.net>\n"
 "Language-Team: Slovenian <gnome-si@googlegroups.com>\n"
 "Language: sl\n"
@@ -47,8 +47,8 @@ msgstr "Medijski sistem PipeWire"
 msgid "Start the PipeWire Media System"
 msgstr "Zaženite medijski sistem PipeWire"
 
-#: src/modules/module-protocol-pulse/modules/module-tunnel-sink.c:164
-#: src/modules/module-protocol-pulse/modules/module-tunnel-source.c:164
+#: src/modules/module-protocol-pulse/modules/pulse-module-tunnel-sink.c:164
+#: src/modules/module-protocol-pulse/modules/pulse-module-tunnel-source.c:164
 #, c-format
 msgid "Tunnel to %s%s%s"
 msgstr "Prehod do %s%s%s"
@@ -57,21 +57,21 @@ msgstr "Prehod do %s%s%s"
 msgid "Dummy Output"
 msgstr "Lažni izhod"
 
-#: src/modules/module-pulse-tunnel.c:761
+#: src/modules/module-pulse-tunnel.c:765
 #, c-format
 msgid "Tunnel for %s@%s"
 msgstr "Prehod za %s@%s"
 
-#: src/modules/module-zeroconf-discover.c:309
+#: src/modules/module-zeroconf-discover.c:329
 msgid "Unknown device"
 msgstr "Neznana naprava"
 
-#: src/modules/module-zeroconf-discover.c:321
+#: src/modules/module-zeroconf-discover.c:341
 #, c-format
 msgid "%s on %s@%s"
 msgstr "%s na %s@%s"
 
-#: src/modules/module-zeroconf-discover.c:325
+#: src/modules/module-zeroconf-discover.c:345
 #, c-format
 msgid "%s on %s"
 msgstr "%s na %s"
@@ -228,12 +228,12 @@ msgstr ""
 "  -c, --midi-clip                       Način posnetka MIDI\n"
 "\n"
 
-#: src/tools/pw-cat.c:1870
+#: src/tools/pw-cat.c:1859
 #, c-format
 msgid "Supported containers and extensions:\n"
 msgstr "Podprti vsebniki in razširitve:\n"
 
-#: src/tools/pw-cli.c:2403
+#: src/tools/pw-cli.c:2410
 #, c-format
 msgid ""
 "%s [options] [command]\n"
@@ -253,16 +253,32 @@ msgstr ""
 "  -m, --monitor                         Spremljaj dejavnosti\n"
 "\n"
 
-#: spa/plugins/alsa/acp/acp.c:363
+#: spa/plugins/alsa/acp/acp.c:379
 msgid "Pro Audio"
 msgstr "Profesionalni zvok"
 
-#: spa/plugins/alsa/acp/acp.c:538 spa/plugins/alsa/acp/alsa-mixer.c:4700
-#: spa/plugins/bluez5/bluez5-device.c:2163
+#: spa/plugins/alsa/acp/acp.c:558
+msgid "Digital Stereo (PipeWire AC-3 Encoder)"
+msgstr "Digitalni stereo (kodirnik AC-3 PipeWire)"
+
+#: spa/plugins/alsa/acp/acp.c:567
+msgid "Digital Surround 5.1 (PipeWire AC-3 Encoder)"
+msgstr "Digitalni prostorski zvok 5.1 (kodirnik AC-3 PipeWire)"
+
+#: spa/plugins/alsa/acp/acp.c:576
+msgid "Digital Stereo (PipeWire DTS Core Encoder)"
+msgstr "Digitalni stereo (kodirnik DTS Core PipeWire)"
+
+#: spa/plugins/alsa/acp/acp.c:585
+msgid "Digital Surround 5.1 (PipeWire DTS Core Encoder)"
+msgstr "Digitalni prostorski zvok 5.1 (kodirnik DTS Core PipeWire)"
+
+#: spa/plugins/alsa/acp/acp.c:780 spa/plugins/alsa/acp/alsa-mixer.c:4822
+#: spa/plugins/bluez5/bluez5-device.c:2263
 msgid "Off"
 msgstr "Izklopljeno"
 
-#: spa/plugins/alsa/acp/acp.c:621
+#: spa/plugins/alsa/acp/acp.c:871
 #, c-format
 msgid "%s [ALSA UCM error]"
 msgstr "%s [napaka ALSA UCM]"
@@ -290,7 +306,7 @@ msgstr "Linijski vhod"
 
 #: spa/plugins/alsa/acp/alsa-mixer.c:2727
 #: spa/plugins/alsa/acp/alsa-mixer.c:2811
-#: spa/plugins/bluez5/bluez5-device.c:2596
+#: spa/plugins/bluez5/bluez5-device.c:2699
 msgid "Microphone"
 msgstr "Mikrofon"
 
@@ -356,15 +372,15 @@ msgid "No Bass Boost"
 msgstr "Brez ojačitve nizkih tonov"
 
 #: spa/plugins/alsa/acp/alsa-mixer.c:2742
-#: spa/plugins/bluez5/bluez5-device.c:2602
+#: spa/plugins/bluez5/bluez5-device.c:2705
 msgid "Speaker"
 msgstr "Zvočnik"
 
 #. Don't call it "headset", the HF one has the mic
 #: spa/plugins/alsa/acp/alsa-mixer.c:2743
 #: spa/plugins/alsa/acp/alsa-mixer.c:2821
-#: spa/plugins/bluez5/bluez5-device.c:2608
-#: spa/plugins/bluez5/bluez5-device.c:2675
+#: spa/plugins/bluez5/bluez5-device.c:2711
+#: spa/plugins/bluez5/bluez5-device.c:2778
 msgid "Headphones"
 msgstr "Slušalke"
 
@@ -441,15 +457,15 @@ msgstr "Vhod klepeta"
 msgid "Virtual Surround 7.1"
 msgstr "Navidezni prostorski zvok 7.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4523
+#: spa/plugins/alsa/acp/alsa-mixer.c:4562
 msgid "Analog Mono"
 msgstr "Analogni mono"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4524
+#: spa/plugins/alsa/acp/alsa-mixer.c:4563
 msgid "Analog Mono (Left)"
 msgstr "Analogni mono (levo)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4525
+#: spa/plugins/alsa/acp/alsa-mixer.c:4564
 msgid "Analog Mono (Right)"
 msgstr "Analogni mono (desno)"
 
@@ -458,142 +474,142 @@ msgstr "Analogni mono (desno)"
 #. * here would lead to the source name to become "Analog Stereo Input
 #. * Input". The same logic applies to analog-stereo-output,
 #. * multichannel-input and multichannel-output.
-#: spa/plugins/alsa/acp/alsa-mixer.c:4526
-#: spa/plugins/alsa/acp/alsa-mixer.c:4534
-#: spa/plugins/alsa/acp/alsa-mixer.c:4535
+#: spa/plugins/alsa/acp/alsa-mixer.c:4565
+#: spa/plugins/alsa/acp/alsa-mixer.c:4573
+#: spa/plugins/alsa/acp/alsa-mixer.c:4574
 msgid "Analog Stereo"
 msgstr "Analogni stereo"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4527
+#: spa/plugins/alsa/acp/alsa-mixer.c:4566
 msgid "Mono"
 msgstr "Mono"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4528
+#: spa/plugins/alsa/acp/alsa-mixer.c:4567
 msgid "Stereo"
 msgstr "Stereo"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4536
-#: spa/plugins/alsa/acp/alsa-mixer.c:4694
-#: spa/plugins/bluez5/bluez5-device.c:2584
+#: spa/plugins/alsa/acp/alsa-mixer.c:4575
+#: spa/plugins/alsa/acp/alsa-mixer.c:4816
+#: spa/plugins/bluez5/bluez5-device.c:2687
 msgid "Headset"
 msgstr "Slušalka"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4537
-#: spa/plugins/alsa/acp/alsa-mixer.c:4695
+#: spa/plugins/alsa/acp/alsa-mixer.c:4576
+#: spa/plugins/alsa/acp/alsa-mixer.c:4817
 msgid "Speakerphone"
 msgstr "Zvočnik telefona"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4538
-#: spa/plugins/alsa/acp/alsa-mixer.c:4539
+#: spa/plugins/alsa/acp/alsa-mixer.c:4577
+#: spa/plugins/alsa/acp/alsa-mixer.c:4578
 msgid "Multichannel"
 msgstr "Večkanalno"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4540
+#: spa/plugins/alsa/acp/alsa-mixer.c:4579
 msgid "Analog Surround 2.1"
 msgstr "Analogni prostorski zvok 2.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4541
+#: spa/plugins/alsa/acp/alsa-mixer.c:4580
 msgid "Analog Surround 3.0"
 msgstr "Analogni prostorski zvok 3.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4542
+#: spa/plugins/alsa/acp/alsa-mixer.c:4581
 msgid "Analog Surround 3.1"
 msgstr "Analogni prostorski zvok 3.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4543
+#: spa/plugins/alsa/acp/alsa-mixer.c:4582
 msgid "Analog Surround 4.0"
 msgstr "Analogni prostorski zvok 4.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4544
+#: spa/plugins/alsa/acp/alsa-mixer.c:4583
 msgid "Analog Surround 4.1"
 msgstr "Analogni prostorski zvok 4.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4545
+#: spa/plugins/alsa/acp/alsa-mixer.c:4584
 msgid "Analog Surround 5.0"
 msgstr "Analogni prostorski zvok 5.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4546
+#: spa/plugins/alsa/acp/alsa-mixer.c:4585
 msgid "Analog Surround 5.1"
 msgstr "Analogni prostorski zvok 5.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4547
+#: spa/plugins/alsa/acp/alsa-mixer.c:4586
 msgid "Analog Surround 6.0"
 msgstr "Analogni prostorski zvok 6.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4548
+#: spa/plugins/alsa/acp/alsa-mixer.c:4587
 msgid "Analog Surround 6.1"
 msgstr "Analogni prostorski zvok 6.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4549
+#: spa/plugins/alsa/acp/alsa-mixer.c:4588
 msgid "Analog Surround 7.0"
 msgstr "Analogni prostorski zvok 7.0"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4550
+#: spa/plugins/alsa/acp/alsa-mixer.c:4589
 msgid "Analog Surround 7.1"
 msgstr "Analogni prostorski zvok 7.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4551
+#: spa/plugins/alsa/acp/alsa-mixer.c:4590
 msgid "Digital Stereo (IEC958)"
 msgstr "Digitalni stereo (IEC958)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4552
+#: spa/plugins/alsa/acp/alsa-mixer.c:4591
 msgid "Digital Surround 4.0 (IEC958/AC3)"
 msgstr "Digitalni prostorski zvok 4.0 (IEC958/AC3)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4553
+#: spa/plugins/alsa/acp/alsa-mixer.c:4592
 msgid "Digital Surround 5.1 (IEC958/AC3)"
 msgstr "Digitalni prostorski zvok 5.1 (IEC958/AC3)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4554
+#: spa/plugins/alsa/acp/alsa-mixer.c:4593
 msgid "Digital Surround 5.1 (IEC958/DTS)"
 msgstr "Digitalni prostorski zvok 5.1 (IEC958/DTS)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4555
+#: spa/plugins/alsa/acp/alsa-mixer.c:4594
 msgid "Digital Stereo (HDMI)"
 msgstr "Digitalni stereo (HDMI)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4556
+#: spa/plugins/alsa/acp/alsa-mixer.c:4595
 msgid "Digital Surround 5.1 (HDMI)"
 msgstr "Digitalni prostorski zvok 5.1 (HDMI)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4557
+#: spa/plugins/alsa/acp/alsa-mixer.c:4596
 msgid "Chat"
 msgstr "Klepet"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4558
+#: spa/plugins/alsa/acp/alsa-mixer.c:4597
 msgid "Game"
 msgstr "Igra"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4692
+#: spa/plugins/alsa/acp/alsa-mixer.c:4814
 msgid "Analog Mono Duplex"
 msgstr "Analogni mono dupleks"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4693
+#: spa/plugins/alsa/acp/alsa-mixer.c:4815
 msgid "Analog Stereo Duplex"
 msgstr "Analogni stereo dupleks"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4696
+#: spa/plugins/alsa/acp/alsa-mixer.c:4818
 msgid "Digital Stereo Duplex (IEC958)"
 msgstr "Digitalni stereo dupleks (IEC958)"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4697
+#: spa/plugins/alsa/acp/alsa-mixer.c:4819
 msgid "Multichannel Duplex"
 msgstr "Večkanalni dupleks"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4698
+#: spa/plugins/alsa/acp/alsa-mixer.c:4820
 msgid "Stereo Duplex"
 msgstr "Stereo dupleks"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4699
+#: spa/plugins/alsa/acp/alsa-mixer.c:4821
 msgid "Mono Chat + 7.1 Surround"
 msgstr "Mono klepet + prostorski zvok 7.1"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4800
+#: spa/plugins/alsa/acp/alsa-mixer.c:4857
 #, c-format
 msgid "%s Output"
 msgstr "Izhod %s"
 
-#: spa/plugins/alsa/acp/alsa-mixer.c:4808
+#: spa/plugins/alsa/acp/alsa-mixer.c:4865
 #, c-format
 msgid "%s Input"
 msgstr "Vhod %s"
@@ -721,108 +737,108 @@ msgstr "Vgrajen zvok"
 msgid "Modem"
 msgstr "Modem"
 
-#: spa/plugins/bluez5/bluez5-device.c:2174
+#: spa/plugins/bluez5/bluez5-device.c:2274
 msgid "Audio Gateway (A2DP Source & HSP/HFP AG)"
 msgstr "Zvožni prehod (vir A2DP in HSP/HFP AG)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2203
+#: spa/plugins/bluez5/bluez5-device.c:2303
 msgid "Audio Streaming for Hearing Aids (ASHA Sink)"
 msgstr "Pretakanje zvoka za slušne aparate (ponor ASHA)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2246
+#: spa/plugins/bluez5/bluez5-device.c:2348
 #, c-format
 msgid "High Fidelity Playback (A2DP Sink, codec %s)"
 msgstr "Predvajanje visoke ločljivosti (ponor A2DP, kodek %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2249
+#: spa/plugins/bluez5/bluez5-device.c:2351
 #, c-format
 msgid "High Fidelity Duplex (A2DP Source/Sink, codec %s)"
 msgstr "Dupleks visoke ločljivosti (vir/ponor A2DP, kodek %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2257
+#: spa/plugins/bluez5/bluez5-device.c:2359
 msgid "High Fidelity Playback (A2DP Sink)"
 msgstr "Predvajanje visoke ločljivosti (ponor A2DP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2259
+#: spa/plugins/bluez5/bluez5-device.c:2361
 msgid "High Fidelity Duplex (A2DP Source/Sink)"
 msgstr "Dupleks visoke ločljivosti (vir/ponor A2DP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2281
+#: spa/plugins/bluez5/bluez5-device.c:2383
 msgid "Auto: Prefer Quality (A2DP)"
 msgstr "Samodejno: prednost ima kakovost (A2DP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2286
+#: spa/plugins/bluez5/bluez5-device.c:2388
 msgid "Auto: Prefer Latency (A2DP)"
 msgstr "Samodejno: prednost ima zakasnitev (A2DP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2366
+#: spa/plugins/bluez5/bluez5-device.c:2468
 #, c-format
 msgid "High Fidelity Playback (BAP Sink, codec %s)"
 msgstr "Predvajanje visoke ločljivosti (ponor BAP, kodek %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2371
+#: spa/plugins/bluez5/bluez5-device.c:2473
 #, c-format
 msgid "High Fidelity Input (BAP Source, codec %s)"
 msgstr "Vhod visoke ločljivosti (vir BAP, kodek %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2375
+#: spa/plugins/bluez5/bluez5-device.c:2477
 #, c-format
 msgid "High Fidelity Duplex (BAP Source/Sink, codec %s)"
 msgstr "Dupleks visoke ločljivosti (vir/ponor BAP, kodek %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2384
+#: spa/plugins/bluez5/bluez5-device.c:2486
 msgid "High Fidelity Playback (BAP Sink)"
 msgstr "Predvajanje visoke ločljivosti (ponor BAP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2388
+#: spa/plugins/bluez5/bluez5-device.c:2490
 msgid "High Fidelity Input (BAP Source)"
 msgstr "Vhod visoke ločljivosti (vir BAP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2391
+#: spa/plugins/bluez5/bluez5-device.c:2493
 msgid "High Fidelity Duplex (BAP Source/Sink)"
 msgstr "Dupleks visoke ločljivosti (vir/ponor BAP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2431
+#: spa/plugins/bluez5/bluez5-device.c:2533
 #, c-format
 msgid "Headset Head Unit (HSP/HFP, codec %s)"
 msgstr "Naglavna enota slušalk (HSP/HFP, kodek %s)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2585
-#: spa/plugins/bluez5/bluez5-device.c:2590
-#: spa/plugins/bluez5/bluez5-device.c:2597
-#: spa/plugins/bluez5/bluez5-device.c:2603
-#: spa/plugins/bluez5/bluez5-device.c:2609
-#: spa/plugins/bluez5/bluez5-device.c:2615
-#: spa/plugins/bluez5/bluez5-device.c:2621
-#: spa/plugins/bluez5/bluez5-device.c:2627
-#: spa/plugins/bluez5/bluez5-device.c:2633
+#: spa/plugins/bluez5/bluez5-device.c:2688
+#: spa/plugins/bluez5/bluez5-device.c:2693
+#: spa/plugins/bluez5/bluez5-device.c:2700
+#: spa/plugins/bluez5/bluez5-device.c:2706
+#: spa/plugins/bluez5/bluez5-device.c:2712
+#: spa/plugins/bluez5/bluez5-device.c:2718
+#: spa/plugins/bluez5/bluez5-device.c:2724
+#: spa/plugins/bluez5/bluez5-device.c:2730
+#: spa/plugins/bluez5/bluez5-device.c:2736
 msgid "Handsfree"
 msgstr "Prostoročno telefoniranje"
 
-#: spa/plugins/bluez5/bluez5-device.c:2591
+#: spa/plugins/bluez5/bluez5-device.c:2694
 msgid "Handsfree (HFP)"
 msgstr "Prostoročno telefoniranje (HFP)"
 
-#: spa/plugins/bluez5/bluez5-device.c:2614
+#: spa/plugins/bluez5/bluez5-device.c:2717
 msgid "Portable"
 msgstr "Prenosna naprava"
 
-#: spa/plugins/bluez5/bluez5-device.c:2620
+#: spa/plugins/bluez5/bluez5-device.c:2723
 msgid "Car"
 msgstr "Avtomobil"
 
-#: spa/plugins/bluez5/bluez5-device.c:2626
+#: spa/plugins/bluez5/bluez5-device.c:2729
 msgid "HiFi"
 msgstr "HiFi"
 
-#: spa/plugins/bluez5/bluez5-device.c:2632
+#: spa/plugins/bluez5/bluez5-device.c:2735
 msgid "Phone"
 msgstr "Telefon"
 
-#: spa/plugins/bluez5/bluez5-device.c:2639
+#: spa/plugins/bluez5/bluez5-device.c:2742
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
-#: spa/plugins/bluez5/bluez5-device.c:2640
+#: spa/plugins/bluez5/bluez5-device.c:2743
 msgid "Bluetooth Handsfree"
 msgstr "Bluetooth - prostoročno"

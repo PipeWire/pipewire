@@ -19,7 +19,6 @@ struct impl {
 	struct pw_metadata *metadata;
 	struct pw_resource *resource;
 	struct spa_hook resource_listener;
-	int pending;
 };
 
 struct resource_data {
@@ -48,9 +47,9 @@ static int metadata_property(void *data,
 	struct resource_data *d = data;
 	struct pw_resource *resource = d->resource;
 	struct pw_impl_client *client = pw_resource_get_client(resource);
-	struct impl *impl = d->impl;
 
-	if (impl->pending == 0 || d->pong_seq != 0) {
+	/* only hold back the client whose bind is still waiting for its pong */
+	if (d->pong_seq == 0) {
 		int res = pw_impl_client_check_permissions(client, subject, PW_PERM_R);
 		if (res >= 0 ||
 		    (res == -ENOENT && key == NULL && type == NULL && value == NULL))
@@ -107,7 +106,6 @@ static void remove_pending(struct resource_data *d)
 	if (d->pong_seq != 0) {
 		pw_impl_client_set_busy(pw_resource_get_client(d->resource), false);
 		d->pong_seq = 0;
-		d->impl->pending--;
 	}
 }
 
@@ -187,7 +185,6 @@ global_bind(void *object, struct pw_impl_client *client, uint32_t permissions,
 			&impl_resource_events, data);
 
 	data->pong_seq = pw_resource_ping(impl->resource, data->pong_seq);
-	impl->pending++;
 
 	return 0;
 }

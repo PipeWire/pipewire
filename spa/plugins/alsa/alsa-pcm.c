@@ -2907,6 +2907,18 @@ static inline int do_start(struct state *state)
 	return 0;
 }
 
+static inline bool starts_before_write(struct state *state)
+{
+	/* Start capture now. We should have some data when the timer or IRQ
+	 * goes off later. */
+	if (state->stream == SND_PCM_STREAM_CAPTURE)
+		return true;
+
+	/* Playback will start after first write. Without tsched, we start
+	 * right away so that the fds become active in poll right away. */
+	return state->disable_tsched || state->start_delay > 0;
+}
+
 static inline int check_position_config(struct state *state, bool starting);
 static void update_sources(struct state *state, bool active);
 
@@ -3019,7 +3031,9 @@ recover:
 		if (follower != driver && follower->linked)
 			do_prepare(follower);
 	}
-	if (do_start(driver) < 0) {
+	/* SOF devices fetch 4 ms at once when started and underrun again if
+	 * that is all we queued. */
+	if (starts_before_write(driver) && do_start(driver) < 0) {
 		/* The driver is the clock source; if it failed to start the
 		 * entire pipeline is not running. do_start() already emitted
 		 * the node error event. The PCM is prepared but not running,
@@ -4139,20 +4153,9 @@ int spa_alsa_start(struct state *state)
 		if (follower != state)
 			spa_alsa_start(follower);
 
-	/* start capture now. We should have some data when the timer or IRQ
-	 * goes off later */
-	if (state->stream == SND_PCM_STREAM_CAPTURE) {
+	if (starts_before_write(state))
 		if ((err = do_start(state)) < 0)
 			return err;
-	}
-
-	/* playback will start after first write. Without tsched, we start
-	 * right away so that the fds become active in poll right away. */
-	if (state->stream == SND_PCM_STREAM_PLAYBACK) {
-		if (state->disable_tsched || state->start_delay > 0)
-			if ((err = do_start(state)) < 0)
-				return err;
-	}
 
 	state->started = true;
 	spa_loop_locked(state->data_loop, do_state_sync, 0, NULL, 0, state);

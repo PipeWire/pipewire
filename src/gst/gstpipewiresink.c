@@ -122,6 +122,8 @@ static GstCaps *gst_pipewire_sink_sink_fixate (GstBaseSink * bsink,
 
 static GstFlowReturn gst_pipewire_sink_render (GstBaseSink * psink,
     GstBuffer * buffer);
+static GstFlowReturn gst_pipewire_sink_prepare (GstBaseSink * bsink,
+    GstBuffer * buffer);
 
 static  gboolean gst_pipewire_sink_event (GstBaseSink *sink, GstEvent *event);
 
@@ -288,6 +290,7 @@ gst_pipewire_sink_class_init (GstPipeWireSinkClass * klass)
   gstbasesink_class->set_caps = gst_pipewire_sink_setcaps;
   gstbasesink_class->fixate = gst_pipewire_sink_sink_fixate;
   gstbasesink_class->propose_allocation = gst_pipewire_sink_propose_allocation;
+  gstbasesink_class->prepare = gst_pipewire_sink_prepare;
   gstbasesink_class->render = gst_pipewire_sink_render;
   gstbasesink_class->event = gst_pipewire_sink_event;
 
@@ -1038,23 +1041,23 @@ start_error:
 }
 
 static GstFlowReturn
-gst_pipewire_sink_render (GstBaseSink * bsink, GstBuffer * buffer)
+gst_pipewire_sink_prepare (GstBaseSink * bsink, GstBuffer * buffer)
 {
-  GstPipeWireSink *pwsink;
-  GstFlowReturn res = GST_FLOW_OK;
-
-  pwsink = GST_PIPEWIRE_SINK (bsink);
+  GstPipeWireSink *pwsink = GST_PIPEWIRE_SINK (bsink);
+  GstPipeWirePool *pool = pwsink->stream->pool;
 
   if (!pwsink->negotiated)
-    goto not_negotiated;
+    return GST_FLOW_NOT_NEGOTIATED;
 
-  if (buffer->pool != GST_BUFFER_POOL_CAST (pwsink->stream->pool) &&
-      !gst_buffer_pool_is_active (GST_BUFFER_POOL_CAST (pwsink->stream->pool))) {
+  /* The format callback needs an active pool before the stream clock can
+   * advance. Activate it before GstBaseSink waits on that clock. */
+  if (buffer->pool != GST_BUFFER_POOL_CAST (pool) &&
+      !gst_buffer_pool_is_active (GST_BUFFER_POOL_CAST (pool))) {
     GstStructure *config;
     GstCaps *caps;
     guint size, min_buffers, max_buffers;
 
-    config = gst_buffer_pool_get_config (GST_BUFFER_POOL_CAST (pwsink->stream->pool));
+    config = gst_buffer_pool_get_config (GST_BUFFER_POOL_CAST (pool));
     gst_buffer_pool_config_get_params (config, &caps, &size, &min_buffers, &max_buffers);
 
     if (size == 0) {
@@ -1064,10 +1067,24 @@ gst_pipewire_sink_render (GstBaseSink * bsink, GstBuffer * buffer)
     }
 
     gst_buffer_pool_config_set_params (config, caps, size, min_buffers, max_buffers);
-    gst_buffer_pool_set_config (GST_BUFFER_POOL_CAST (pwsink->stream->pool), config);
+    if (!gst_buffer_pool_set_config (GST_BUFFER_POOL_CAST (pool), config) ||
+        !gst_buffer_pool_set_active (GST_BUFFER_POOL_CAST (pool), TRUE))
+      return GST_FLOW_ERROR;
 
-    gst_buffer_pool_set_active (GST_BUFFER_POOL_CAST (pwsink->stream->pool), TRUE);
+    /* The activated signal can arrive before the active flag is set. */
+    GST_OBJECT_LOCK (pool);
+    g_cond_broadcast (&pool->cond);
+    GST_OBJECT_UNLOCK (pool);
   }
+
+  return GST_FLOW_OK;
+}
+
+static GstFlowReturn
+gst_pipewire_sink_render (GstBaseSink * bsink, GstBuffer * buffer)
+{
+  GstPipeWireSink *pwsink = GST_PIPEWIRE_SINK (bsink);
+  GstFlowReturn res = GST_FLOW_OK;
 
   pw_thread_loop_lock (pwsink->stream->core->loop);
   if (pw_stream_get_state (pwsink->stream->pwstream, NULL) != PW_STREAM_STATE_STREAMING)
@@ -1170,11 +1187,6 @@ done_unlock:
   pw_thread_loop_unlock (pwsink->stream->core->loop);
 done:
   return res;
-
-not_negotiated:
-  {
-    return GST_FLOW_NOT_NEGOTIATED;
-  }
 }
 
 static void
